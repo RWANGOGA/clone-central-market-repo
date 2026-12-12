@@ -1,4 +1,4 @@
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, or } from 'drizzle-orm';
 import { db } from '@/db';
 import { products } from '@/db/schema';
 import { json, toProductDto } from '@/lib/http';
@@ -11,8 +11,15 @@ export async function GET(request: Request) {
   const admin = includeInactiveRequested ? await requireAdmin(request) : null;
 
   const query = db.select().from(products).$dynamic();
+  // Staff see their own market's withdrawn products; other markets' withdrawn
+  // rows stay hidden exactly as they are from the public. The platform tier
+  // (marketId null) sees everything.
   const rows = await (includeInactiveRequested && admin
-    ? query.orderBy(asc(products.id))
+    ? (admin.marketId === null
+        ? query.orderBy(asc(products.id))
+        : query
+            .where(or(eq(products.active, true), and(eq(products.active, false), eq(products.marketId, admin.marketId))))
+            .orderBy(asc(products.id)))
     : query.where(eq(products.active, true)).orderBy(asc(products.id)));
   const filtered = search
     ? rows.filter((row) => row.name.toLowerCase().includes(search.toLowerCase()))

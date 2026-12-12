@@ -18,6 +18,9 @@ export function csrfCheck(request: Request): Response | null {
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return null;
   const origin = request.headers.get('origin');
   const host = request.headers.get('host');
+  if (!origin && request.headers.get('sec-fetch-site') === 'cross-site') {
+    return error('Cross-site request refused', 403);
+  }
   if (!origin || !host) return null;
   if (isWebOrigin(origin)) return null;
   try {

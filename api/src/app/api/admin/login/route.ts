@@ -15,13 +15,21 @@ export async function POST(request: Request) {
 
   const email = parsed.data.email.trim().toLowerCase();
   const ip = getClientIp(request);
-  // Never lock an account solely by email; the IP dimension prevents a third
-  // party from denying access to the real administrator.
+  const windowSec = ATTEMPT_WINDOW_MINUTES * 60;
+  // Tight per (email, ip) and per-ip limits stop one attacker quickly without
+  // letting a third party lock the real administrator out.
   const emailAndIpAllowed = ip
-    ? await allow(`admin-login:${email}:${ip}`, MAX_ATTEMPTS, ATTEMPT_WINDOW_MINUTES * 60)
+    ? await allow(`admin-login:${email}:${ip}`, MAX_ATTEMPTS, windowSec)
     : true;
-  const ipAllowed = ip ? await allow(`admin-login-ip:${ip}`, 30, ATTEMPT_WINDOW_MINUTES * 60) : true;
-  if (!emailAndIpAllowed || !ipAllowed) return error('Too many failed attempts. Try again later.', 429);
+  const ipAllowed = ip ? await allow(`admin-login-ip:${ip}`, 30, windowSec) : true;
+  // The per-account ceiling always applies, whether or not the client address
+  // is known. Without it, a deployment with TRUST_PROXY off (or an attacker
+  // spread across many addresses) could guess an admin password forever.
+  // It is deliberately looser than the per-ip limit so a lockout needs effort.
+  const accountAllowed = await allow(`admin-login-account:${email}`, MAX_ATTEMPTS * 4, windowSec);
+  if (!emailAndIpAllowed || !ipAllowed || !accountAllowed) {
+    return error('Too many failed attempts. Try again later.', 429);
+  }
 
   const result = await login(
     email,

@@ -28,7 +28,7 @@
   "dependencies": {
     "drizzle-kit": "0.31.11",
     "drizzle-orm": "0.45.3",
-    "next": "15.5.28",
+    "next": "15.5.29",
     "pg": "^8.23.1",
     "react": "18.3.1",
     "react-dom": "18.3.1",
@@ -42,5 +42,8 @@
     "tsx": "4.23.15",
     "typescript": "5.9.3",
     "vitest": "^5.0.5"
+  },
+  "overrides": {
+    "postcss": "^8.5.35"
   }
 }

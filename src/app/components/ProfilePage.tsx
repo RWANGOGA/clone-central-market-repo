@@ -120,6 +120,8 @@ export default function ProfilePage({
   const [isEditing, setIsEditing] = useState(false);
   const [editedInfo, setEditedInfo] = useState(customerInfo);
   const [editedEmail, setEditedEmail] = useState('');
+  // Asked for only when the sign-in phone or the email changes.
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [orderFilter, setOrderFilter] = useState<'all' | 'active' | 'delivered'>('all');
   const [notifications, setNotifications] = useState<CustomerNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -270,10 +272,20 @@ export default function ProfilePage({
 
   /** Persists the Details tab form. The API returns the saved row, so the card
    *  reflects what the server stored rather than what was typed. */
+  const normalisePhone = (phone: string) => phone.replace(/[\s()-]/g, '').replace(/^\+?256/, '0');
+  const sensitiveChange =
+    normalisePhone(editedInfo.phone.trim()) !== normalisePhone(profile?.phone ?? customerInfo.phone ?? '') ||
+    editedEmail.trim().toLowerCase() !== (profile?.email ?? '').toLowerCase();
+
   const handleSave = async () => {
     setError(null);
+    if (sensitiveChange && !confirmPassword) {
+      setError('Enter your current password to change your phone number or email.');
+      return;
+    }
     try {
       const saved = await updateCustomerProfile({
+        ...(sensitiveChange ? { currentPassword: confirmPassword } : {}),
         fullName: editedInfo.fullName.trim(),
         phone: editedInfo.phone.trim(),
         email: editedEmail.trim(),
@@ -285,6 +297,7 @@ export default function ProfilePage({
         address: editedInfo.address.trim(),
       });
       setProfile(saved);
+      setConfirmPassword('');
       onUpdateCustomerInfo({
         fullName: saved.fullName,
         phone: saved.phone,
@@ -914,6 +927,24 @@ export default function ProfilePage({
                       className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-[14px]"
                     />
                   </div>
+                  {sensitiveChange && (
+                    <div>
+                      <label htmlFor="pf-current-password" className="text-[12px] text-muted-foreground block mb-1">
+                        Current password
+                      </label>
+                      <input
+                        id="pf-current-password"
+                        type="password"
+                        autoComplete="current-password"
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-[14px]"
+                      />
+                      <p className="text-[11px] text-caption mt-1">
+                        Needed to change your sign-in number or email.
+                      </p>
+                    </div>
+                  )}
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label htmlFor="pf-region" className="text-[12px] text-muted-foreground block mb-1">Region</label>

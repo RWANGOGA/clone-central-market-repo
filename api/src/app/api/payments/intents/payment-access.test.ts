@@ -40,6 +40,30 @@ describe('payment intent access and DTO', () => {
     expect(response.status).toBe(404);
   });
 
+  it('hides a payment from staff of a different market', async () => {
+    findPayment.mockResolvedValue({ ...payment, cartId: null, orderId: 5 });
+    findOrder.mockResolvedValue({ id: 5, marketId: 2 });
+    requireAdmin.mockResolvedValue({ id: 1, role: 'owner', marketId: 1 });
+    ownsOrder.mockResolvedValue(false);
+
+    const response = await GET(new Request('http://localhost/api/payments/intents/PAY-ABCDEF1234'), {
+      params: Promise.resolve({ reference: payment.reference }),
+    });
+    expect(response.status).toBe(404);
+  });
+
+  it('shows a payment to staff of the same market', async () => {
+    findPayment.mockResolvedValue({ ...payment, cartId: null, orderId: 5 });
+    findOrder.mockResolvedValue({ id: 5, marketId: 1 });
+    requireAdmin.mockResolvedValue({ id: 1, role: 'staff', marketId: 1 });
+    ownsOrder.mockResolvedValue(false);
+
+    const response = await GET(new Request('http://localhost/api/payments/intents/PAY-ABCDEF1234'), {
+      params: Promise.resolve({ reference: payment.reference }),
+    });
+    expect(response.status).toBe(200);
+  });
+
   it('returns only public payment status fields to the cart owner', async () => {
     findPayment.mockResolvedValue(payment);
     requireAdmin.mockResolvedValue(null);

@@ -264,6 +264,21 @@ describe('changing a staff account', () => {
     expect((await payloadOf(response)).error).toMatch(/only a super admin holds none/i);
   });
 
+  it('refuses to let one market owner reset a co-owner’s password', async () => {
+    signedInAs(JKYA_OWNER);
+    db.query.admins.findFirst.mockResolvedValueOnce({
+      id: 6,
+      email: 'coowner@example.com',
+      name: 'Co Owner',
+      role: 'owner',
+      marketId: 7,
+      active: true,
+    });
+    const response = await patchAdmin(patch('6', { password: 'taken-over-123' }), ctx('6'));
+    expect(response.status).toBe(403);
+    expect((await payloadOf(response)).error).toMatch(/ranked below/i);
+  });
+
   it('refuses a move between markets that is not the platform making it', async () => {
     signedInAs(JKYA_OWNER);
     db.query.admins.findFirst.mockResolvedValueOnce({

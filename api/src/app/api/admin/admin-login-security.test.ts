@@ -38,4 +38,19 @@ describe('admin login attempt limiting', () => {
     expect(responses[8].status).toBe(429);
     expect(login).toHaveBeenCalledTimes(8);
   });
+
+  it('still limits per account when the client address is unknown', async () => {
+    delete process.env.TRUST_PROXY;
+    allow.mockImplementation(async (key: string) => !key.startsWith('admin-login-account:'));
+
+    const response = await POST(new Request('http://localhost/api/admin/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'owner@example.test', password: 'guess' }),
+    }));
+
+    expect(response.status).toBe(429);
+    expect(login).not.toHaveBeenCalled();
+    expect(allow).toHaveBeenCalledWith('admin-login-account:owner@example.test', 32, 900);
+  });
 });

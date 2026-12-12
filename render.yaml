@@ -82,6 +82,10 @@ services:
       # activity log would record Render's proxy instead of the shopper.
       - key: TRUST_PROXY
         value: 'true'
+      # The client IP is the entry Render's edge appends, i.e. the rightmost
+      # X-Forwarded-For hop. Raise only if another proxy is added in front.
+      - key: TRUSTED_PROXY_HOPS
+        value: '1'
       # The one switch for cross-site access: CORS for this origin, CSRF
       # allowance for it, and SameSite=None; Secure on session cookies. Exact
       # origins only — credentials are shared, so a wildcard is never accepted.

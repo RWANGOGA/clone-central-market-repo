@@ -40,7 +40,14 @@ function readCookie(header: string | null, name: string): string | null {
 
   for (const part of header.split(';')) {
     const [key, ...rest] = part.trim().split('=');
-    if (key === name) return decodeURIComponent(rest.join('='));
+    if (key === name) {
+      // A malformed %-sequence must read as "no session", not throw a 500.
+      try {
+        return decodeURIComponent(rest.join('='));
+      } catch {
+        return null;
+      }
+    }
   }
   return null;
 }

@@ -7,6 +7,7 @@ import { requireCart } from '@/lib/cartOwnership';
 import { ownsOrder } from '@/lib/orderOwnership';
 import { orders } from '@/db/schema';
 import { requireAdmin } from '@/lib/catalogue';
+import { isInOtherMarket } from '@/lib/marketScope';
 
 type Ctx = { params: Promise<{ reference: string }> };
 
@@ -21,7 +22,9 @@ export async function GET(request: Request, { params }: Ctx) {
     payment.orderId ? db.query.orders.findFirst({ where: eq(orders.id, payment.orderId) }) : Promise.resolve(null),
   ]);
   const orderOwner = order ? await ownsOrder(request, order) : false;
-  if (!admin && !cartOwner && !orderOwner) return error('Payment not found', 404);
+  // Staff only see payments for orders in their own market.
+  const staffMayRead = Boolean(admin) && Boolean(order) && !isInOtherMarket(admin!, order!.marketId ?? null);
+  if (!staffMayRead && !cartOwner && !orderOwner) return error('Payment not found', 404);
 
   return json({ data: {
     reference: payment.reference,

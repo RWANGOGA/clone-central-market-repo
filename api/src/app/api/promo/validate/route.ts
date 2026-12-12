@@ -35,8 +35,12 @@ export async function POST(request: Request) {
   if (!cart) return error('Cart not found', 404);
   if (cart.items.length === 0) return error('Add something to your basket first.', 422);
 
+  // Per cart always (so codes cannot be brute-forced even when the client
+  // address is unknown), and per address when it is.
   const ip = getClientIp(request);
-  if (ip && !(await allow(`promo-lookup:${ip}`, 30, 10 * 60))) {
+  const cartAllowed = await allow(`promo-lookup-cart:${parsed.data.cartId}`, 15, 10 * 60);
+  const ipAllowed = ip ? await allow(`promo-lookup:${ip}`, 30, 10 * 60) : true;
+  if (!cartAllowed || !ipAllowed) {
     return error('Too many promo attempts. Try again in a few minutes.', 429);
   }
 

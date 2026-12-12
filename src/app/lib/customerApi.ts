@@ -37,6 +37,8 @@ export type CustomerProfileUpdate = {
   parish?: string | null;
   village?: string | null;
   address?: string;
+  /** Required by the API when phone or email changes. */
+  currentPassword?: string;
 };
 
 export interface CustomerOrder {

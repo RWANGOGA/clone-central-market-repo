@@ -23,6 +23,8 @@ import { error, json } from '@/lib/http';
 
 type Ctx = { params: Promise<{ id: string }> };
 
+const ROLE_RANK = { staff: 1, manager: 2, owner: 3, super: 4 } as const;
+
 const patchSchema = z
   .object({
     name: z.string().trim().min(2).max(80).optional(),
@@ -71,6 +73,19 @@ export async function PATCH(request: Request, { params }: Ctx) {
   // Moving an account is a platform decision twice over: which market it belongs
   // to, and whether it belongs to none at all. A market's owner may do neither,
   // so it cannot lend its team to a rival or hand somebody the whole platform.
+  // Rank rule: below the platform tier, an account may only manage accounts
+  // ranked strictly beneath it. Without this, one market owner could reset a
+  // co-owner's password and sign in as them, or deactivate/demote them and
+  // take the market over. A super is the platform and is exempt.
+  if (target.id !== admin.id && !isSuper(admin)) {
+    if (ROLE_RANK[target.role] >= ROLE_RANK[admin.role]) {
+      return error('You can only manage accounts ranked below your own.', 403);
+    }
+  }
+  if (role !== undefined && !isSuper(admin) && ROLE_RANK[role] > ROLE_RANK[admin.role]) {
+    return error('You cannot grant a role above your own.', 403);
+  }
+
   let movesTo: number | null | undefined;
   if (parsed.data.marketId !== undefined) {
     if (!isSuper(admin)) {

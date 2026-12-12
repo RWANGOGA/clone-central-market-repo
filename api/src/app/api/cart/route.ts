@@ -7,6 +7,8 @@ import { error, json, parsePositiveInt } from '@/lib/http';
 import { createSessionToken, cartCookie } from '@/lib/customerAuth';
 import { getCurrentCustomer } from '@/lib/customerSession';
 import { requireCart } from '@/lib/cartOwnership';
+import { allow } from '@/lib/rateLimit';
+import { getClientIp } from '@/lib/clientIp';
 
 const updateItemSchema = z.object({
   cartId: z.number().int().positive(),
@@ -15,6 +17,13 @@ const updateItemSchema = z.object({
 });
 
 export async function POST(request: Request) {
+  // Carts are anonymous and free to create; without a ceiling a script can
+  // fill the carts table (and, via checkout, reserve stock) at will.
+  const ip = getClientIp(request);
+  if (ip && !(await allow(`cart-create-ip:${ip}`, 60, 60 * 60))) {
+    return error('Too many new baskets from this connection. Try again later.', 429);
+  }
+
   const owner = createSessionToken();
   const customer = await getCurrentCustomer(request);
   const [cart] = await db.insert(carts).values({

@@ -8,6 +8,9 @@ import { checkLocation } from '@/lib/locationGuard';
 import { toCustomerDto } from '@/lib/customerDto';
 import { ugandanPhone } from '@/lib/orderInput';
 import { isUniqueViolationOn } from '@/lib/dbErrors';
+import { checkCustomerPassword } from '@/lib/customerAuth';
+import { allow } from '@/lib/rateLimit';
+import { getClientIp } from '@/lib/clientIp';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,13 +18,15 @@ const profilePatchSchema = z.object({
   fullName: z.string().trim().min(2).max(120).optional(),
   /** The sign-in number. Changing it is allowed, but it must still be free. */
   phone: ugandanPhone.optional(),
-  email: z.union([z.string().email().max(254), z.literal(''), z.null()]).optional(),
+  email: z.union([z.string().trim().toLowerCase().email().max(254), z.literal(''), z.null()]).optional(),
   region: z.string().trim().min(1).max(100).optional(),
   district: z.string().trim().max(100).nullable().optional(),
   subCounty: z.string().trim().max(100).nullable().optional(),
   parish: z.string().trim().max(100).nullable().optional(),
   village: z.string().trim().max(100).nullable().optional(),
   address: z.string().trim().min(3).max(500).optional(),
+  /** Required only when the phone (sign-in id) or email changes. */
+  currentPassword: z.string().min(1).max(100).optional(),
 }).strict();
 
 const LOCATION_KEYS = ['region', 'district', 'subCounty', 'parish', 'village'] as const;
@@ -67,10 +72,28 @@ export async function PATCH(request: Request) {
   const parsed = profilePatchSchema.safeParse(body);
   if (!parsed.success) return error(describeIssues(parsed.error.issues), 422);
 
-  const updates = parsed.data;
+  const { currentPassword, ...updates } = parsed.data;
   if (Object.keys(updates).length === 0) return error('No updatable fields provided', 422);
 
   const email = updates.email === undefined ? undefined : updates.email === '' ? null : updates.email;
+
+  // The phone number is the sign-in identifier and the email is the only
+  // recovery contact. Changing either with nothing but a session cookie would
+  // let a borrowed or stolen session lock the real owner out of the account,
+  // so both require the current password, like the password change does.
+  const phoneChanging = updates.phone !== undefined && updates.phone !== customer.phone;
+  const emailChanging = email !== undefined && (email ?? null) !== (customer.email ?? null);
+  if (phoneChanging || emailChanging) {
+    if (!currentPassword) {
+      return error('Enter your current password to change your phone number or email.', 403);
+    }
+    const ip = getClientIp(request);
+    const allowed = await allow(`customer-reauth:${customer.id}`, 10, 15 * 60)
+      && (ip ? await allow(`customer-reauth-ip:${ip}`, 30, 15 * 60) : true);
+    if (!allowed) return error('Too many attempts. Try again later.', 429);
+    const check = await checkCustomerPassword(currentPassword, customer.passwordHash);
+    if (!check.ok) return error('Current password is incorrect.', 403);
+  }
 
   if (updates.phone !== undefined && updates.phone !== customer.phone) {
     const taken = await db.query.customers.findFirst({

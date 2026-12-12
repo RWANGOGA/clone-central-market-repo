@@ -42,6 +42,17 @@ export function middleware(request: NextRequest) {
   if (MUTATING.has(request.method)) {
     const host = request.headers.get('host');
 
+    // No Origin header: browsers still label the request with Sec-Fetch-Site.
+    // A cross-site browser request without Origin is never legitimate here
+    // (the shop always sends one), so refuse it. Server-to-server callers such
+    // as the payment gateway send neither header and pass, as before.
+    if (!origin && request.headers.get('sec-fetch-site') === 'cross-site') {
+      return new NextResponse(JSON.stringify({ error: 'Cross-site request refused' }), {
+        status: 403,
+        headers: { 'content-type': 'application/json', ...SECURITY_HEADERS },
+      });
+    }
+
     if (origin && host && !isWebOrigin(origin)) {
       let originHost: string | null = null;
       try {
