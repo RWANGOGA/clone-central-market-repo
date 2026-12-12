@@ -331,6 +331,7 @@ function AppShell() {
                 onLogout={logout}
                 onShopClick={() => navigate('/')}
                 onReorder={reorderFromOrder}
+                onOpenOrder={(reference) => navigate(`/order/${encodeURIComponent(reference)}`)}
                 cartCount={cartCount}
               />
             }

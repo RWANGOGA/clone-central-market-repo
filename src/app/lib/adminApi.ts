@@ -320,6 +320,7 @@ export type AnalyticsOverview = {
   payments: { status: string; count: number; amount: number }[];
   promos: { code: string; uses: number; discount: number }[];
   inventory: { activeProducts: number; lowStock: number; outOfStock: number };
+  refunds: { count: number; amount: number };
   newCustomers: number;
 };
 
@@ -342,7 +343,9 @@ export function analyticsExportUrl(source: ExportSource, filters?: AnalyticsRang
   const params = new URLSearchParams({ source });
   if (filters?.from) params.set('from', filters.from);
   if (filters?.to) params.set('to', filters.to);
-  return `${BASE}/analytics/export?${params.toString()}`;
+  // The market being read travels with the download too, so a platform account
+  // looking at one market does not export every market's book.
+  return `${BASE}${withActiveMarket(`/analytics/export?${params.toString()}`)}`;
 }
 
 export type SalesTrendPoint = {
@@ -619,4 +622,179 @@ export async function updateWorker(
 export async function delivererOptions(): Promise<WorkerRow[]> {
   const result = await listWorkers({ kind: 'deliverer', available: true });
   return result?.ok ? result.data : [];
+}
+
+/* ---------- Promo codes ---------- */
+
+export type PromoState = 'live' | 'scheduled' | 'paused' | 'expired' | 'exhausted';
+
+export type AdminPromo = {
+  id: number;
+  code: string;
+  description: string;
+  kind: 'percent' | 'fixed';
+  value: number;
+  minSubtotal: number;
+  maxDiscount: number | null;
+  active: boolean;
+  startsAt: string | null;
+  endsAt: string | null;
+  usageLimit: number | null;
+  usedCount: number;
+  perCustomerLimit: number | null;
+  marketId: number | null;
+  createdAt: string;
+  state: PromoState;
+};
+
+export type PromoDraft = {
+  code: string;
+  description?: string;
+  kind: 'percent' | 'fixed';
+  value: number;
+  minSubtotal?: number;
+  maxDiscount?: number | null;
+  usageLimit?: number | null;
+  perCustomerLimit?: number | null;
+  endsAt?: string | null;
+  marketId?: number | null;
+};
+
+export async function listPromos(): Promise<Result<AdminPromo[]>> {
+  return call<AdminPromo[]>('/promos');
+}
+
+export async function createPromo(draft: PromoDraft): Promise<Result<AdminPromo>> {
+  return call<AdminPromo>('/promos', { method: 'POST', body: JSON.stringify(draft) });
+}
+
+export async function setPromoActive(id: number, active: boolean): Promise<Result<AdminPromo>> {
+  return call<AdminPromo>(`/promos/${id}`, { method: 'PATCH', body: JSON.stringify({ active }) });
+}
+
+/* ---------- Suppliers ---------- */
+
+export type SupplierRow = {
+  id: number;
+  name: string;
+  contactName: string | null;
+  phone: string | null;
+  district: string | null;
+  region: string | null;
+  active: boolean;
+  marketId: number | null;
+  createdAt: string;
+  productCount?: number;
+};
+
+export type SupplierDraft = {
+  name: string;
+  contactName?: string;
+  phone?: string;
+  district?: string;
+  region?: string;
+  marketId?: number;
+};
+
+export async function listSuppliers(): Promise<Result<{ data: SupplierRow[]; meta: { total: number } }>> {
+  return callEnvelope<{ data: SupplierRow[]; meta: { total: number } }>('/suppliers');
+}
+
+export async function createSupplier(input: SupplierDraft): Promise<Result<SupplierRow>> {
+  return call<SupplierRow>('/suppliers', { method: 'POST', body: JSON.stringify(input) });
+}
+
+/* ---------- Purchase orders ---------- */
+
+export type PurchaseOrderStatus = 'draft' | 'sent' | 'received' | 'cancelled';
+
+export type PurchaseOrderRow = {
+  id: number;
+  reference: string;
+  supplierId: number;
+  supplierName: string | null;
+  status: PurchaseOrderStatus;
+  expectedAt: string | null;
+  receivedAt: string | null;
+  note: string | null;
+  lineCount: number;
+  totalCost: number;
+  createdAt: string;
+};
+
+export type PurchaseOrderDraft = {
+  supplierId: number;
+  expectedAt?: string;
+  note?: string;
+  items: { productId: number; quantity: number; unitPrice: number }[];
+};
+
+export async function listPurchaseOrders(
+  status?: PurchaseOrderStatus,
+): Promise<Result<{ data: PurchaseOrderRow[]; meta: { total: number } }>> {
+  return callEnvelope<{ data: PurchaseOrderRow[]; meta: { total: number } }>(
+    `/purchase-orders${status ? `?status=${status}` : ''}`,
+  );
+}
+
+export async function createPurchaseOrder(
+  input: PurchaseOrderDraft,
+): Promise<Result<{ reference: string; status: string }>> {
+  return call<{ reference: string; status: string }>('/purchase-orders', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function receivePurchaseOrder(id: number): Promise<Result<unknown>> {
+  return call<unknown>(`/purchase-orders/${id}/receive`, { method: 'POST' });
+}
+
+export async function cancelPurchaseOrder(id: number): Promise<Result<unknown>> {
+  return call<unknown>(`/purchase-orders/${id}/cancel`, { method: 'PATCH' });
+}
+
+/* ---------- Activity log ---------- */
+
+export type ActivityRow = {
+  id: number;
+  action: string;
+  entity: string;
+  entityId: string | number | null;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  adminEmail: string | null;
+  createdAt: string;
+};
+
+export async function listActivity(filters?: {
+  entity?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<Result<{ data: ActivityRow[]; meta: { total: number } }>> {
+  const params = new URLSearchParams();
+  if (filters?.entity) params.set('entity', filters.entity);
+  params.set('limit', String(filters?.limit ?? 50));
+  if (filters?.offset) params.set('offset', String(filters.offset));
+  return callEnvelope<{ data: ActivityRow[]; meta: { total: number } }>(`/analytics/activity?${params}`);
+}
+
+/* ---------- Staff notices ---------- */
+
+export type StaffNotice = {
+  id: number;
+  type: string;
+  title: string;
+  message: string;
+  read: boolean;
+  marketId: number | null;
+  createdAt: string;
+};
+
+export async function listNotices(): Promise<Result<{ data: StaffNotice[]; meta: { total: number; unread: number } }>> {
+  return callEnvelope<{ data: StaffNotice[]; meta: { total: number; unread: number } }>('/notifications?limit=30');
+}
+
+export async function markNoticesRead(input: { id?: number; all?: boolean }): Promise<Result<unknown>> {
+  return call<unknown>('/notifications', { method: 'PATCH', body: JSON.stringify(input) });
 }

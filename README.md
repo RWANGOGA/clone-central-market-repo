@@ -82,8 +82,28 @@ outlines. The map says so rather than drawing an empty frame.
 
 ## Staff area
 
-**Menu > Staff** asks for an account and then opens the catalogue editor, where
-products can be added, prices and stock adjusted, and withdrawn items restored.
+`/staff` (or **Menu > Staff**) is the market's back office. After signing in,
+the console opens on the order desk. Areas are grouped by when they are used,
+and a shop assistant only sees what their role can act on:
+
+| Group | Area | What it is for |
+| --- | --- | --- |
+| Today | **Orders** | The queue, filtered by status. One order shows the next step, the basket, money in and out, the deliverer and its timeline. Confirm goods, take cash on delivery, mark a mobile-money payment received, refuse a line, record a refund. |
+| Today | **Stock** | Low-stock list, ledger health, every stock movement, and adjustments with a reason (delivery, waste, return, recount). |
+| Shelf | **Catalogue** | Products with photo, farm, price and shelf count. Add or edit in a side sheet; withdraw and restore. Quick ± counts are ledger corrections. |
+| Shelf | **Promo codes** | Create percentage or fixed codes with limits and an end date; pause and resume. |
+| Buying | **Suppliers**, **Purchase orders** | Who the market buys from. Raise an order with lines and costs; receiving it brings the goods onto the shelf through the ledger. |
+| Books | **Sales** | Sales booked, money kept after refunds, cash still to collect, discounts; sales by day, order pipeline, payments, best sellers, delivery areas, what will run out, CSV exports. |
+| Books | **Customers**, **Activity** | Customer directory with money actually spent; the audit trail of every staff change. |
+| Setup | **People**, **Markets**, **Staff accounts** | The delivery roster, the platform's markets (super admin), and sign-in accounts with roles. |
+
+The bell in the header holds the market's notices: new orders, payments
+received, customer cancellations and refunds due, and low stock. Every role can
+change its own password from the account menu; doing so signs every device out.
+
+Unpaid orders release their stock after 15 minutes. The API runs that sweep in
+the background, at most once a minute, while the shop or the order desk is in
+use, so no cron job is needed.
 
 Accounts come from the environment, never the repository:
 

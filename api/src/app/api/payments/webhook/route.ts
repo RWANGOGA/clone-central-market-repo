@@ -151,6 +151,16 @@ export async function POST(request: Request) {
       return new Response('ok');
     }
 
+    if (order) {
+      // The market learns the money is in without having to open the order.
+      await db.insert(notifications).values({
+        type: 'payment',
+        marketId: order.marketId ?? null,
+        title: `Paid: ${order.reference}`,
+        message: `${settled.currency} ${settled.amount.toLocaleString('en-US')} received by ${settled.provider} for ${order.reference}. Confirm the goods to start packing.`,
+      });
+    }
+
     if (order?.customerId) {
       publishOrderEvent({
         // The money moved; the goods did not. The console refreshes on this and

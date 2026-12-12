@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { MarketRow } from '../../lib/adminApi';
-import type { Tab } from '../AdminPage';
-import { AreaIcon, SECTIONS, SECTION_FOR_TAB } from './AdminSidebar';
+import type { TABS, Tab } from './tabs';
+import { MarketSwitch, RailNav } from './AdminSidebar';
 
 /**
  * The console's drawer, the staff mirror of the shopper home menu (Menu.tsx).
@@ -22,7 +22,8 @@ interface AdminMenuProps {
   isOpen: boolean;
   onClose: () => void;
   /** Already filtered by role by the shell — the drawer does not decide access. */
-  tabs: { value: Tab; label: string; disabled?: boolean }[];
+  tabs: typeof TABS;
+  counts?: Partial<Record<Tab, number>>;
   activeTab: Tab;
   onSelectTab: (tab: Tab) => void;
   adminName: string;
@@ -42,6 +43,7 @@ export default function AdminMenu({
   tabs,
   activeTab,
   onSelectTab,
+  counts,
   adminName,
   roleLabel,
   isPlatform,
@@ -105,12 +107,6 @@ export default function AdminMenu({
 
   // A platform account names the market it reads; a pinned one only ever reads
   // its own, so for them the label is a fact, not a control.
-  const readingLabel = isPlatform
-    ? activeMarket === null
-      ? 'All markets'
-      : (markets.find((item) => item.id === activeMarket)?.name ?? `Market ${activeMarket}`)
-    : (marketName ?? 'My market');
-  const canSwitch = isPlatform && markets.length > 1;
 
   return (
     <AnimatePresence>
@@ -135,81 +131,29 @@ export default function AdminMenu({
             animate={{ x: '0%' }}
             exit={{ x: '-100%' }}
             transition={{ type: 'spring', damping: 25, stiffness: 400, mass: 0.8 }}
-            className="absolute bottom-0 left-0 top-0 z-50 flex w-[280px] flex-col overflow-hidden bg-brand text-white"
+            className="absolute bottom-0 left-0 top-0 z-50 flex w-[280px] flex-col overflow-hidden bg-rail text-rail-ink"
           >
             <CloseButton onClick={onClose} />
 
             {/* Who is signed in, and what they are. */}
             <div className="px-5 pb-4 pt-9">
               <p className="font-serif text-[20px] leading-[24px] tracking-[-0.3px]">Mu Katale</p>
-              <p className="mt-0.5 text-[12px] text-white/70">Staff console</p>
+              <p className="mt-0.5 text-[12px] text-rail-ink/55">Market back office</p>
               <p className="mt-3 truncate text-[14px] font-medium">{adminName}</p>
               <p className="text-[12px] text-white/70">{roleLabel}</p>
             </div>
 
             {/* Areas, grouped the way the rail groups them. */}
-            <nav aria-label="Console areas" className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
-              {SECTIONS.map((section) => {
-                const items = tabs.filter((tab) => SECTION_FOR_TAB[tab.value] === section.key);
-                if (items.length === 0) return null;
-                return (
-                  <div key={section.key} role="group" aria-label={section.label} className="mb-4 last:mb-0">
-                    <p className="px-2 pb-1.5 text-[10px] font-medium uppercase tracking-[0.1em] text-white/50">
-                      {section.label}
-                    </p>
-                    <div className="space-y-0.5">
-                      {items.map((item) => {
-                        const active = item.value === activeTab;
-                        return (
-                          <button
-                            key={item.value}
-                            onClick={() => choose(item.value)}
-                            disabled={item.disabled}
-                            aria-current={active ? 'page' : undefined}
-                            className={`flex min-h-[44px] w-full items-center gap-3 rounded-lg px-2.5 text-left text-[15px] font-medium transition-colors ${
-                              active
-                                ? 'bg-white/20 text-white'
-                                : item.disabled
-                                  ? 'cursor-not-allowed text-white/30'
-                                  : 'cursor-pointer text-white/90 hover:bg-white/10'
-                            }`}
-                          >
-                            <AreaIcon tab={item.value} />
-                            <span className="truncate">{item.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </nav>
+            <RailNav tabs={tabs} activeTab={activeTab} onSelectTab={choose} counts={counts} roomy />
+            <MarketSwitch
+              isPlatform={isPlatform}
+              marketName={marketName}
+              activeMarket={activeMarket}
+              markets={markets}
+              onChooseMarket={onChooseMarket}
+            />
 
-            {/* Market and account actions, pinned where a thumb already is. */}
-            <div className="space-y-2 border-t border-white/15 px-4 py-4">
-              <div>
-                <p className="mb-1 text-[10px] font-medium uppercase tracking-[0.1em] text-white/50">Reading</p>
-                {canSwitch ? (
-                  <select
-                    value={activeMarket === null ? '' : String(activeMarket)}
-                    onChange={(event) =>
-                      onChooseMarket(event.target.value === '' ? null : Number(event.target.value))
-                    }
-                    aria-label="Market being read"
-                    className="w-full cursor-pointer rounded-lg border border-white/25 bg-white/10 px-2.5 py-2 text-[14px] font-medium text-white outline-none focus:ring-2 focus:ring-white/40"
-                  >
-                    <option className="text-black" value="">All markets</option>
-                    {markets.map((item) => (
-                      <option key={item.id} className="text-black" value={String(item.id)}>
-                        {item.name}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <p className="text-[14px] font-medium text-white/90">{readingLabel}</p>
-                )}
-              </div>
-
+            <div className="space-y-1 border-t border-white/10 px-4 py-3">
               {onBackToShop && (
                 <button
                   onClick={() => {
@@ -243,7 +187,7 @@ function CloseButton({ onClick }: { onClick: () => void }) {
     <button
       onClick={onClick}
       aria-label="Close menu"
-      className="absolute left-4 top-4 flex size-9 cursor-pointer items-center justify-center rounded-xl text-white transition-opacity hover:opacity-80"
+      className="absolute right-3 top-3 flex size-9 cursor-pointer items-center justify-center rounded-xl text-white transition-opacity hover:opacity-80"
     >
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
         <path d="M2 2L14 14M14 2L2 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />

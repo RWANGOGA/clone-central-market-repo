@@ -22,7 +22,7 @@ import {
   findPromoForUpdate,
   normalizePromoCode,
 } from '@/lib/promotions';
-import { createCustomerNotification } from '@/lib/notifications';
+import { createCustomerNotification, createSystemNotification } from '@/lib/notifications';
 
 
 
@@ -253,6 +253,19 @@ export async function POST(request: Request) {
     } catch (err) {
       console.error('order notification failed', created.reference, err);
     }
+  }
+
+  // A notice for the market as well as the live feed: the feed only reaches a
+  // console that is open right now.
+  try {
+    await createSystemNotification({
+      marketId: created.marketId ?? null,
+      type: 'order',
+      title: `New order ${created.reference}`,
+      message: `${created.customerName ?? 'A customer'} ordered ${created.currency} ${created.total.toLocaleString('en-US')} for ${[created.district, created.region].filter(Boolean).join(', ')}. Waiting for payment or cash on delivery.`,
+    });
+  } catch (err) {
+    console.error('staff order notice failed', created.reference, err);
   }
 
   return json({

@@ -561,3 +561,11 @@ justified it:
 The staff console also gained a shopper-style drawer menu and a header/readability
 pass for phones, where the 64px rail could not hold the areas, the market switcher
 and the account at once (`336e6e5`).
+
+
+## December 2026: console restored to the full system
+
+The four areas removed from the console in October (purchase orders, suppliers,
+promo codes, activity) are back, now inside the grouped rail ("Buying",
+"Shelf", "Books") instead of a row of equal pills, which was the problem that
+removal was solving. The routes and tables they use never left.

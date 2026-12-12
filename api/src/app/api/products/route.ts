@@ -1,3 +1,4 @@
+import { sweepSoon } from '@/lib/orderSweep';
 import { and, asc, eq, or } from 'drizzle-orm';
 import { db } from '@/db';
 import { products } from '@/db/schema';
@@ -5,6 +6,8 @@ import { json, toProductDto } from '@/lib/http';
 import { requireAdmin } from '@/lib/catalogue';
 
 export async function GET(request: Request) {
+  // Release stock held by abandoned checkouts; throttled, never awaited.
+  sweepSoon();
   const url = new URL(request.url);
   const search = url.searchParams.get('search')?.trim();
   const includeInactiveRequested = url.searchParams.get('includeInactive') === 'true';

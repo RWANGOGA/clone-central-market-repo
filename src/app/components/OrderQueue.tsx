@@ -19,46 +19,102 @@ import {
   type RefundDraft,
 } from '../lib/orderApi';
 import { formatUgx } from '../lib/currency';
+import {
+  Badge,
+  Button,
+  Empty,
+  Field,
+  Loading,
+  Note,
+  Page,
+  Panel,
+  SearchInput,
+  Segmented,
+  Table,
+  Td,
+  Th,
+  cx,
+  formatAgo,
+  formatDateTime,
+  inputClass,
+  type Tone,
+} from './admin/ui';
 
-const STATUS_TONE: Record<OrderStatus, string> = {
-  pending: 'bg-brand-gold/12 text-brand-gold-deep border-brand-gold/25',
-  confirmed: 'bg-brand/15 text-brand-deep border-brand/30',
-  processing: 'bg-brand/10 text-brand border-brand/20',
-  shipped: 'bg-info/10 text-info border-info/20',
-  delivered: 'bg-success/10 text-success border-success/20',
-  cancelled: 'bg-neutral-100 text-muted-foreground border-neutral-200',
+export const STATUS_LABEL: Record<OrderStatus, string> = {
+  pending: 'Waiting',
+  confirmed: 'Confirmed',
+  processing: 'Packing',
+  shipped: 'Out for delivery',
+  delivered: 'Delivered',
+  cancelled: 'Cancelled',
 };
 
-const MONEY_TONE: Record<MoneyState, string> = {
-  unpaid: 'bg-neutral-100 text-muted-foreground border-neutral-200',
-  cod_due: 'bg-brand-gold/12 text-brand-gold-deep border-brand-gold/25',
-  paid: 'bg-success/10 text-success border-success/20',
-  part_refunded: 'bg-info/10 text-info border-info/20',
-  refunded: 'bg-neutral-100 text-muted-foreground border-neutral-200',
-  refund_due: 'bg-red-50 text-red-700 border-red-200',
+const STATUS_TONE: Record<OrderStatus, Tone> = {
+  pending: 'gold',
+  confirmed: 'green',
+  processing: 'green',
+  shipped: 'blue',
+  delivered: 'neutral',
+  cancelled: 'muted',
 };
 
-const MONEY_LABELS: Record<MoneyState, string> = {
-  unpaid: 'Unpaid',
-  cod_due: 'Cash to collect',
-  paid: 'Paid',
-  part_refunded: 'Partly refunded',
-  refunded: 'Refunded',
-  refund_due: 'Refund due',
+const MONEY: Record<MoneyState, { label: string; tone: Tone }> = {
+  unpaid: { label: 'Unpaid', tone: 'muted' },
+  cod_due: { label: 'Cash to collect', tone: 'gold' },
+  paid: { label: 'Paid', tone: 'green' },
+  part_refunded: { label: 'Partly refunded', tone: 'blue' },
+  refunded: { label: 'Refunded', tone: 'muted' },
+  refund_due: { label: 'Refund due', tone: 'red' },
+};
+
+const PAYMENT_STATUS: Record<string, string> = {
+  pending: 'Started',
+  awaiting_approval: 'Waiting for approval',
+  processing: 'With provider',
+  succeeded: 'Received',
+  failed: 'Failed',
+  cancelled: 'Replaced',
+  cod: 'Cash on delivery',
+};
+
+const CHANNEL: Record<string, string> = {
+  mobile_money: 'Mobile money',
+  wallet: 'Bank or wallet',
+  card: 'Card',
+  cod: 'Cash on delivery',
+};
+
+const PROVIDER: Record<string, string> = {
+  mtn_momo: 'MTN MoMo',
+  airtel_money: 'Airtel Money',
+  utel_money: 'UTel Money',
+  interoperability: 'Bank or wallet',
+  cod: 'Cash',
+};
+
+/** The button wording for moving an order on, by where it is going. */
+const NEXT_ACTION: Record<OrderStatus, string> = {
+  pending: 'Back to waiting',
+  confirmed: 'Confirm the goods',
+  processing: 'Start packing',
+  shipped: 'Send out for delivery',
+  delivered: 'Mark delivered',
+  cancelled: 'Cancel order',
 };
 
 const PAGE_SIZE = 25;
 
+type Report = { flash: (message: string) => void; fail: (message: string) => void };
+
 export default function OrderQueue({
-  onBack,
   canRefund = false,
-  embedded = false,
+  report,
 }: {
-  onBack?: () => void;
   /** Refunds are money out, so only roles with refunds.write see the form. */
   canRefund?: boolean;
-  /** Rendered inside the staff console, which already provides the page chrome. */
+  /** Kept for callers that still pass it; the queue always sits inside the console now. */
   embedded?: boolean;
+  report?: Report;
 }) {
   const [orders, setOrders] = useState<OrderRow[]>([]);
   const [meta, setMeta] = useState<OrderListMeta | null>(null);
@@ -66,62 +122,54 @@ export default function OrderQueue({
   const [error, setError] = useState<string | null>(null);
 
   const [query, setQuery] = useState('');
+  const [debounced, setDebounced] = useState('');
   const [status, setStatus] = useState<string>('');
   const [region, setRegion] = useState<string>('');
   const [offset, setOffset] = useState(0);
 
   const [live, setLive] = useState(false);
-  const [flash, setFlash] = useState<string[]>([]);
+  const [fresh, setFresh] = useState<string[]>([]);
   const [selected, setSelected] = useState<OrderDetail | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebounced(query.trim());
+      setOffset(0);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [query]);
 
   const load = useCallback(async () => {
     const result = await listOrders({
-      q: query || undefined,
+      q: debounced || undefined,
       status: status || undefined,
       region: region || undefined,
       limit: PAGE_SIZE,
       offset,
     });
-
-    if (!result) {
-      setError('Could not reach the service.');
-      setLoading(false);
-      return;
-    }
-    if (!result.ok) {
-      setError(result.error);
-      setLoading(false);
-      return;
-    }
-
+    setLoading(false);
+    if (!result) return setError('Could not reach the service.');
+    if (!result.ok) return setError(result.error);
     setOrders(result.data.data);
     setMeta(result.data.meta);
     setError(null);
-    setLoading(false);
-  }, [query, status, region, offset]);
+  }, [debounced, status, region, offset]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  // Live feed, with polling underneath as a safety net. The stream is
-  // process-local, so on a multi-instance deployment it adds latency rather
-  // than failing loudly, and the interval keeps the queue honest either way.
+  // Live feed, with polling underneath as a safety net: the stream is
+  // process-local, so on several instances it adds latency rather than failing.
   const loadRef = useRef(load);
   loadRef.current = load;
 
   useEffect(() => {
-    const unsubscribe = subscribeToOrders(
-      (event) => {
-        setFlash((current) => [event.reference, ...current].slice(0, 5));
-        window.setTimeout(() => {
-          setFlash((current) => current.filter((ref) => ref !== event.reference));
-        }, 6000);
-        loadRef.current();
-      },
-      setLive,
-    );
-
+    const unsubscribe = subscribeToOrders((event) => {
+      setFresh((current) => [event.reference, ...current].slice(0, 8));
+      window.setTimeout(() => setFresh((current) => current.filter((ref) => ref !== event.reference)), 8000);
+      loadRef.current();
+    }, setLive);
     const poll = window.setInterval(() => loadRef.current(), 30_000);
     return () => {
       unsubscribe();
@@ -129,312 +177,188 @@ export default function OrderQueue({
     };
   }, []);
 
-  const openOrder = async (row: OrderRow) => {
-    const result = await getOrder(row.reference);
-    if (!result) {
-      setError('Could not reach the service.');
-      return;
-    }
-    if (!result.ok) {
-      setError(result.error);
-      return;
-    }
-    setSelected(result.data.data);
-  };
-
-  const move = async (order: OrderDetail, next: string) => {
-    const result = await setOrderStatus(order.reference, next);
-    if (!result) {
-      setError('Could not reach the service.');
-      return;
-    }
-    if (!result.ok) {
-      setError(result.error);
-      return;
-    }
+  const openOrder = async (reference: string) => {
+    const result = await getOrder(reference);
+    if (!result) return setError('Could not reach the service.');
+    if (!result.ok) return setError(result.error);
     setSelected(result.data.data);
     setError(null);
-    load();
   };
 
-  const settle = async (order: OrderDetail) => {
-    const result = await collectCash(order.reference);
+  /** Run an order action; on success show the order as the server now has it. */
+  const run = async (
+    action: () => Promise<{ ok: true; data: { data: OrderDetail } } | { ok: false; error: string } | null>,
+    success?: string,
+  ): Promise<boolean> => {
+    const result = await action();
     if (!result) {
-      setError('Could not reach the service.');
-      return;
+      report?.fail('Could not reach the service.');
+      return false;
     }
     if (!result.ok) {
-      setError(result.error);
-      return;
+      report?.fail(result.error);
+      return false;
     }
     setSelected(result.data.data);
-    setError(null);
+    if (success) report?.flash(success);
     load();
-  };
-
-  // Confirm a mobile-money / wallet payment the merchant line shows as received.
-  // It settles the money only, so the queue reloads and the order can then be
-  // confirmed as a separate step.
-  const markPaid = async (order: OrderDetail, providerRef?: string) => {
-    const result = await markPaymentReceived(order.reference, providerRef);
-    if (!result) {
-      setError('Could not reach the service.');
-      return;
-    }
-    if (!result.ok) {
-      setError(result.error);
-      return;
-    }
-    setSelected(result.data.data);
-    setError(null);
-    load();
-  };
-
-  const refund = async (order: OrderDetail, draft: RefundDraft) => {
-    const result = await recordRefund(order.reference, draft);
-    if (!result) {
-      setError('Could not reach the service.');
-      return;
-    }
-    if (!result.ok) {
-      setError(result.error);
-      return;
-    }
-    setSelected(result.data.data);
-    setError(null);
-    load();
-  };
-
-  const rejectLine = async (order: OrderDetail, lineId: number, note: string) => {
-    const result = await rejectOrderLine(order.reference, { lineId, note });
-    if (!result) {
-      setError('Could not reach the service.');
-      return;
-    }
-    if (!result.ok) {
-      setError(result.error);
-      return;
-    }
-    setSelected(result.data.data);
-    setError(null);
-    load();
+    return true;
   };
 
   if (selected) {
     return (
-      <OrderDetailPanel
+      <OrderDetailView
         order={selected}
         canRefund={canRefund}
-        onBack={() => setSelected(null)}
-        onMove={(next) => move(selected, next)}
-        onCollect={() => settle(selected)}
-        onMarkPaid={(providerRef) => markPaid(selected, providerRef)}
-        onRefund={(draft) => refund(selected, draft)}
-        onRejectLine={(lineId, note) => rejectLine(selected, lineId, note)}
-        onAssigned={(assigned) =>
-          setSelected((current) =>
-            current
-              ? { ...current, delivererId: assigned.delivererId, deliverer: assigned.deliverer ?? null }
-              : current,
-          )
+        onBack={() => {
+          setSelected(null);
+          load();
+        }}
+        onMove={(next, note) =>
+          run(() => setOrderStatus(selected.reference, next, note || undefined), `${selected.reference} is ${STATUS_LABEL[next as OrderStatus]?.toLowerCase() ?? next}.`)
         }
-        onError={setError}
+        onCollect={() => run(() => collectCash(selected.reference), `Cash taken for ${selected.reference}.`)}
+        onMarkPaid={(providerRef) => run(() => markPaymentReceived(selected.reference, providerRef), `Payment recorded for ${selected.reference}.`)}
+        onRefund={(draft) => run(() => recordRefund(selected.reference, draft), `Refund of ${formatUgx(draft.amount)} recorded.`)}
+        onRejectLine={(lineId, note) => run(() => rejectOrderLine(selected.reference, { lineId, note }) as never, 'Line refused. Its stock is back on the shelf.')}
+        onAssigned={(assigned) =>
+          setSelected((current) => (current ? { ...current, delivererId: assigned.delivererId, deliverer: assigned.deliverer ?? null } : current))
+        }
+        report={report}
       />
     );
   }
 
   return (
-    <div className={`bg-[#f7f7f5] pb-6 ${embedded ? '' : 'h-full overflow-y-auto'}`}>
-      <div
-        className={`${embedded ? '' : 'sticky top-0'} z-10 bg-white border-b border-neutral-200 px-4 py-3`}
-      >
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <p className="text-[16px] font-serif font-medium text-brand leading-[22px]">
-              Orders
-            </p>
-            <p className="text-[11px] font-normal text-muted-foreground">
-              {meta ? `${meta.total} total` : 'Loading'}
-              {live ? ' · live' : ' · refreshing every 30s'}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <span
-              className={`size-2 rounded-full ${live ? 'bg-success' : 'bg-neutral-300'}`}
-              aria-label={live ? 'Live updates connected' : 'Not connected to live updates'}
-            />
-            {onBack && (
-              <button
-                onClick={onBack}
-                className="text-[12px] font-medium text-brand"
-              >
-                Back
-              </button>
+    <Page wide>
+      <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <Segmented
+            label="Order status"
+            value={status}
+            onChange={(value) => {
+              setStatus(value);
+              setOffset(0);
+            }}
+            options={[{ value: '', label: 'All' }, ...ORDER_STATUSES.map((value) => ({ value, label: STATUS_LABEL[value] }))]}
+          />
+          <SearchInput value={query} onChange={setQuery} placeholder="Reference, name or phone" />
+        </div>
+        <div className="flex items-center gap-3">
+          {meta && meta.regions.length > 1 && (
+            <select
+              value={region}
+              onChange={(event) => {
+                setRegion(event.target.value);
+                setOffset(0);
+              }}
+              aria-label="Region"
+              className={cx(inputClass, 'h-9 w-auto')}
+            >
+              <option value="">All regions</option>
+              {meta.regions.map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+            </select>
+          )}
+          <span className="flex items-center gap-1.5 text-[12px] text-muted-foreground" title={live ? 'New orders appear as they arrive' : 'Checking for new orders every 30 seconds'}>
+            <span className={cx('size-2 rounded-full', live ? 'bg-success' : 'bg-line')} />
+            {live ? 'Live' : 'Every 30 s'}
+          </span>
+        </div>
+      </div>
+
+      {error && <Note tone="red">{error}</Note>}
+
+      <Panel flush title="Orders" meta={meta ? `${meta.total.toLocaleString('en-US')} ${status ? STATUS_LABEL[status as OrderStatus].toLowerCase() : 'in all'}` : 'Loading'}>
+        {loading ? (
+          <Loading label="Loading orders…" />
+        ) : orders.length === 0 ? (
+          <Empty
+            title={debounced || status || region ? 'No order matches' : 'No orders yet'}
+            body={debounced || status || region ? 'Clear the search or the filters to see every order.' : 'New orders appear here the moment a customer checks out.'}
+          />
+        ) : (
+          <>
+            <Table>
+              <thead>
+                <tr>
+                  <Th>Order</Th>
+                  <Th>Customer</Th>
+                  <Th className="hidden lg:table-cell">Basket</Th>
+                  <Th>Status</Th>
+                  <Th align="right">Total</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {orders.map((order) => (
+                  <tr
+                    key={order.id}
+                    onClick={() => openOrder(order.reference)}
+                    className={cx('cursor-pointer transition-colors hover:bg-paper/70', fresh.includes(order.reference) && 'bg-brand-soft/70')}
+                  >
+                    <Td>
+                      <button
+                        className="text-left focus:outline-none focus-visible:underline"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          openOrder(order.reference);
+                        }}
+                      >
+                        <span className="block whitespace-nowrap font-mono text-[12.5px] font-medium text-ink">{order.reference}</span>
+                        <span className="block text-[12px] text-muted-foreground">{formatAgo(order.createdAt)}</span>
+                      </button>
+                    </Td>
+                    <Td>
+                      <span className="block font-medium">{order.customerName ?? 'Unknown customer'}</span>
+                      <span className="block text-[12px] text-muted-foreground">
+                        {[order.district, order.region?.replace(' Region', '')].filter(Boolean).join(', ')}
+                      </span>
+                    </Td>
+                    <Td className="hidden text-[12.5px] text-muted-foreground lg:table-cell">
+                      {order.itemCount} line{order.itemCount === 1 ? '' : 's'}, {order.unitCount} unit{order.unitCount === 1 ? '' : 's'}
+                      <span className="block text-caption">{order.deliverer ? `with ${order.deliverer}` : 'no deliverer yet'}</span>
+                    </Td>
+                    <Td>
+                      <span className="flex flex-wrap gap-1">
+                        <Badge tone={STATUS_TONE[order.status]}>{STATUS_LABEL[order.status]}</Badge>
+                        <Badge tone={MONEY[order.money.state].tone}>{MONEY[order.money.state].label}</Badge>
+                      </span>
+                    </Td>
+                    <Td align="right" className="font-medium">
+                      {formatUgx(order.total)}
+                    </Td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+            {meta && meta.total > PAGE_SIZE && (
+              <div className="flex items-center justify-between border-t border-line px-4 py-2.5 text-[12.5px] text-muted-foreground">
+                <span className="tabular-nums">
+                  {offset + 1}–{Math.min(offset + PAGE_SIZE, meta.total)} of {meta.total}
+                </span>
+                <span className="flex gap-1.5">
+                  <Button size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>
+                    Newer
+                  </Button>
+                  <Button size="sm" disabled={offset + PAGE_SIZE >= meta.total} onClick={() => setOffset(offset + PAGE_SIZE)}>
+                    Older
+                  </Button>
+                </span>
+              </div>
             )}
-          </div>
-        </div>
-
-        <input
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setOffset(0);
-          }}
-          placeholder="Search reference, name or phone"
-          className="mt-2 w-full border border-neutral-200 rounded-lg px-3 py-2 text-[13px] font-normal"
-        />
-
-        <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1">
-          <FilterChip active={status === ''} onClick={() => { setStatus(''); setOffset(0); }}>
-            All
-          </FilterChip>
-          {ORDER_STATUSES.map((value) => (
-            <FilterChip
-              key={value}
-              active={status === value}
-              onClick={() => { setStatus(status === value ? '' : value); setOffset(0); }}
-            >
-              {value}
-            </FilterChip>
-          ))}
-        </div>
-
-        {meta && meta.regions.length > 1 && (
-          <div className="mt-1.5 flex gap-1.5 overflow-x-auto pb-1">
-            <FilterChip active={region === ''} onClick={() => { setRegion(''); setOffset(0); }}>
-              All regions
-            </FilterChip>
-            {meta.regions.map((value) => (
-              <FilterChip
-                key={value}
-                active={region === value}
-                onClick={() => { setRegion(region === value ? '' : value); setOffset(0); }}
-              >
-                {value.replace(' Region', '')}
-              </FilterChip>
-            ))}
-          </div>
+          </>
         )}
-      </div>
-
-      <div className="p-4 space-y-2">
-        {error && (
-          <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-700 font-normal">
-            {error}
-          </p>
-        )}
-
-        {loading && (
-          <p className="py-6 text-center text-[13px] font-normal text-muted-foreground">
-            Loading orders…
-          </p>
-        )}
-
-        {!loading && orders.length === 0 && (
-          <p className="py-6 text-center text-[13px] font-normal text-muted-foreground">
-            No orders match these filters.
-          </p>
-        )}
-
-        {orders.map((order) => (
-          <button
-            key={order.id}
-            onClick={() => openOrder(order)}
-            className={`w-full text-left rounded-xl border bg-white p-3 ${
-              flash.includes(order.reference)
-                ? 'border-brand ring-1 ring-brand/30'
-                : 'border-neutral-200'
-            }`}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-[14px] font-medium text-black">
-                  {order.customerName ?? 'Unknown customer'}
-                  {flash.includes(order.reference) && (
-                    <span className="ml-2 text-[10px] font-normal text-brand">
-                      new
-                    </span>
-                  )}
-                </p>
-                <p className="text-[12px] font-normal text-muted-foreground">
-                  {order.reference} · {order.phone ?? 'no phone'}
-                </p>
-                <p className="text-[11px] font-normal text-caption">
-                  {[order.district, order.region].filter(Boolean).join(', ')} ·{' '}
-                  {order.itemCount} line{order.itemCount === 1 ? '' : 's'}, {order.unitCount} unit
-                  {order.unitCount === 1 ? '' : 's'}
-                  {order.deliverer ? ` · with ${order.deliverer}` : ' · nobody named yet'}
-                </p>
-              </div>
-              <div className="text-right shrink-0">
-                <p className="text-[14px] font-medium text-brand">
-                  {formatUgx(order.total)}
-                </p>
-                <span
-                  className={`inline-block mt-1 text-[10px] px-2 py-0.5 rounded-full border font-medium ${STATUS_TONE[order.status]}`}
-                >
-                  {order.status}
-                </span>
-                <span
-                  className={`inline-block mt-1 ml-1 text-[10px] px-2 py-0.5 rounded-full border font-medium ${MONEY_TONE[order.money.state]}`}
-                >
-                  {MONEY_LABELS[order.money.state]}
-                </span>
-              </div>
-            </div>
-          </button>
-        ))}
-
-        {meta && meta.total > PAGE_SIZE && (
-          <div className="flex items-center justify-between pt-2">
-            <button
-              onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
-              disabled={offset === 0}
-              className="px-3 py-2 rounded-lg border border-neutral-300 text-[12px] font-medium disabled:opacity-40"
-            >
-              Previous
-            </button>
-            <span className="text-[11px] font-normal text-muted-foreground">
-              {offset + 1}–{Math.min(offset + PAGE_SIZE, meta.total)} of {meta.total}
-            </span>
-            <button
-              onClick={() => setOffset(offset + PAGE_SIZE)}
-              disabled={offset + PAGE_SIZE >= meta.total}
-              className="px-3 py-2 rounded-lg border border-neutral-300 text-[12px] font-medium disabled:opacity-40"
-            >
-              Next
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
+      </Panel>
+    </Page>
   );
 }
 
-function FilterChip({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      onClick={onClick}
-      className={`shrink-0 text-[11px] px-2.5 py-1 rounded-full border font-normal transition-colors ${
-        active
-          ? 'bg-brand text-white border-brand'
-          : 'bg-white text-black border-neutral-300'
-      }`}
-    >
-      {children}
-    </button>
-  );
-}
+/* ---------- One order ---------- */
 
-function OrderDetailPanel({
+function OrderDetailView({
   order,
   canRefund,
   onBack,
@@ -444,573 +368,419 @@ function OrderDetailPanel({
   onRefund,
   onRejectLine,
   onAssigned,
-  onError,
+  report,
 }: {
   order: OrderDetail;
   canRefund: boolean;
   onBack: () => void;
-  onMove: (next: string) => void;
-  onCollect: () => Promise<void>;
-  onMarkPaid: (providerRef?: string) => Promise<void>;
-  onRefund: (draft: RefundDraft) => Promise<void>;
-  onRejectLine: (lineId: number, note: string) => Promise<void>;
+  onMove: (next: string, note: string) => Promise<boolean>;
+  onCollect: () => Promise<boolean>;
+  onMarkPaid: (providerRef?: string) => Promise<boolean>;
+  onRefund: (draft: RefundDraft) => Promise<boolean>;
+  onRejectLine: (lineId: number, note: string) => Promise<boolean>;
   onAssigned: (assigned: { delivererId: number | null; deliverer: string | null }) => void;
-  onError: (message: string | null) => void;
+  report?: Report;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState('');
-  const [collecting, setCollecting] = useState(false);
-  const [refunding, setRefunding] = useState(false);
-  // A mobile-money / wallet intent sits awaiting_approval until a gateway or a
-  // staff confirmation settles it. Surface those (never cash, which is its own
-  // collect step) so the counter can record money the merchant line shows in.
+  const [providerRef, setProviderRef] = useState('');
+
+  // Mobile-money and wallet prompts wait for a gateway or a staff confirmation.
+  // Cash is its own collect step.
   const awaiting = order.payments.filter(
-    (payment) =>
-      payment.channel !== 'cod' &&
-      ['pending', 'awaiting_approval', 'processing'].includes(payment.status),
+    (payment) => payment.channel !== 'cod' && ['pending', 'awaiting_approval', 'processing'].includes(payment.status),
   );
   const awaitingTotal = awaiting.reduce((sum, payment) => sum + payment.amount, 0);
-  const [providerRef, setProviderRef] = useState('');
-  const [marking, setMarking] = useState(false);
-  // A line can be refused only while the goods have not gone out, and only by
-  // someone who can both change the order and move money back.
   const canReject = canRefund && (order.status === 'pending' || order.status === 'confirmed');
-
-  const act = async (next: string) => {
-    setBusy(next);
-    onError(null);
-    onMove(next);
-    setBusy(null);
-    setNote('');
-  };
-
-  const collect = async () => {
-    setCollecting(true);
-    onError(null);
-    await onCollect();
-    setCollecting(false);
-  };
-
-  const markReceived = async () => {
-    setMarking(true);
-    onError(null);
-    await onMarkPaid(providerRef || undefined);
-    setMarking(false);
-    setProviderRef('');
-  };
-
-  const refund = async (draft: RefundDraft) => {
-    setRefunding(true);
-    onError(null);
-    await onRefund(draft);
-    setRefunding(false);
-  };
-
   const address = order.shippingAddress;
+  const hasPaidWay = order.money.paid > 0 || order.money.codDue > 0;
+
+  const step = async (key: string, task: () => Promise<boolean>, after?: () => void) => {
+    setBusy(key);
+    const ok = await task();
+    setBusy(null);
+    if (ok) after?.();
+  };
+
+  // The forward step is the primary button; cancelling is set apart.
+  const forward = order.nextStatuses.filter((next) => next !== 'cancelled');
+  const canCancel = order.nextStatuses.includes('cancelled');
 
   return (
-    <div className="h-full overflow-y-auto bg-[#f7f7f5] pb-8">
-      <div className="sticky top-0 z-10 bg-white border-b border-neutral-200 px-4 py-3 flex items-center justify-between gap-3">
-        <button
-          onClick={onBack}
-          className="text-[12px] font-medium text-brand"
-        >
-          &larr; All orders
-        </button>
-        <span
-          className={`text-[11px] px-2 py-0.5 rounded-full border font-medium ${STATUS_TONE[order.status]}`}
-        >
-          {order.status}
-        </span>
+    <Page wide>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button variant="ghost" size="sm" onClick={onBack} className="-ml-2.5">
+          ← All orders
+        </Button>
       </div>
 
-      <div className="p-4 space-y-3">
-        <div className="rounded-xl border border-neutral-200 bg-white p-3">
-          <p className="text-[15px] font-medium text-black">
-            {order.customerName ?? 'Unknown customer'}
+      <div className="flex flex-col gap-4 rounded-md border border-line bg-white p-5 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <p className="font-mono text-[13px] text-muted-foreground">{order.reference}</p>
+          <h2 className="mt-0.5 font-serif text-[26px] leading-8 text-ink">{order.customerName ?? 'Unknown customer'}</h2>
+          <p className="mt-1 text-[13px] text-muted-foreground">
+            <a href={`tel:${order.phone ?? ''}`} className="tabular-nums text-ink hover:underline">
+              {order.phone ?? 'no phone'}
+            </a>
+            {address && ` · ${[address.address, address.district, address.region].filter(Boolean).join(', ')}`}
           </p>
-          <p className="text-[12px] font-normal text-muted-foreground">
-            {order.reference} · {order.phone ?? 'no phone'}
-          </p>
-          {address && (
-            <p className="mt-1 text-[12px] font-normal text-muted-foreground">
-              {[address.address, address.district, address.region].filter(Boolean).join(', ')}
-            </p>
-          )}
-          <p className="mt-2 text-[16px] font-medium text-brand">
-            {formatUgx(order.total)}
+          <p className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px] text-muted-foreground">
+            <Badge tone={STATUS_TONE[order.status]}>{STATUS_LABEL[order.status]}</Badge>
+            <Badge tone={MONEY[order.money.state].tone}>{MONEY[order.money.state].label}</Badge>
+            <span>placed {formatDateTime(order.createdAt)}</span>
           </p>
         </div>
-
-        <DelivererCard order={order} onAssigned={onAssigned} onError={onError} />
-
-        <div className="rounded-xl border border-neutral-200 bg-white p-3">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-[13px] font-medium text-black">Money</p>
-            <span
-              className={`text-[10px] px-2 py-0.5 rounded-full border font-medium ${MONEY_TONE[order.money.state]}`}
-            >
-              {MONEY_LABELS[order.money.state]}
-            </span>
-          </div>
-
-          <div className="mt-2 space-y-1">
-            <MoneyRow label="Paid" value={order.money.paid} zeroLabel="—" />
-            {order.money.codDue > 0 && (
-              <MoneyRow label="Cash to collect" value={order.money.codDue} />
-            )}
-            {order.money.refunded > 0 && (
-              <MoneyRow label="Refunded" value={order.money.refunded} zeroLabel="—" />
-            )}
-          </div>
-
-          {order.money.refundDue && (
-            <p className="mt-2 rounded-lg border border-red-200 bg-red-50 px-2 py-1.5 text-[11px] text-red-700 font-normal">
-              This order was cancelled, but {formatUgx(order.money.refundable)} has not been paid
-              back yet.
-            </p>
-          )}
-
-          {order.money.codDue > 0 && (
-            <button
-              onClick={collect}
-              disabled={collecting}
-              className="mt-2 w-full rounded-lg bg-brand text-white py-2 text-[12px] font-medium disabled:opacity-50"
-            >
-              {collecting ? 'Recording…' : `Collect ${formatUgx(order.money.codDue)} in cash`}
-            </button>
-          )}
-
-          {awaitingTotal > 0 && (
-            <div className="mt-2 rounded-lg border border-brand-gold/30 bg-brand-gold/10 p-2">
-              <p className="text-[11px] font-normal text-black">
-                {formatUgx(awaitingTotal)} was prompted by{' '}
-                {[...new Set(awaiting.map((payment) => payment.provider))].join(', ')} and is
-                awaiting confirmation. Check the merchant line, then record it here.
-              </p>
-              <input
-                value={providerRef}
-                onChange={(e) => setProviderRef(e.target.value)}
-                placeholder="Transaction ID (optional)"
-                className="mt-1.5 w-full border border-neutral-200 rounded-lg px-2.5 py-1.5 text-[12px] font-normal bg-white"
-              />
-              <button
-                onClick={markReceived}
-                disabled={marking}
-                className="mt-1.5 w-full rounded-lg bg-brand text-white py-2 text-[12px] font-medium disabled:opacity-50"
-              >
-                {marking ? 'Recording…' : `Mark ${formatUgx(awaitingTotal)} as received`}
-              </button>
-            </div>
-          )}
-        </div>
-
-        {order.nextStatuses.length > 0 ? (
-          <div className="rounded-xl border border-neutral-200 bg-white p-3 space-y-2">
-            <p className="text-[13px] font-medium text-black">
-              Move this order on
-            </p>
-            <input
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Note for the timeline (optional)"
-              className="w-full border border-neutral-200 rounded-lg px-3 py-2 text-[13px] font-normal"
-            />
-            <div className="flex flex-wrap gap-1.5">
-              {order.nextStatuses.map((next) => {
-                // Delivering a cash order before the cash is in hand would
-                // close it with money missing; the server refuses too.
-                const blocked = next === 'delivered' && order.money.codDue > 0;
-                return (
-                  <button
-                    key={next}
-                    onClick={() => act(next)}
-                    disabled={busy !== null || blocked}
-                    title={blocked ? 'Collect the cash first' : undefined}
-                    className="px-3 py-2 rounded-lg border border-neutral-300 text-[12px] font-medium disabled:opacity-40"
-                  >
-                    {busy === next
-                      ? 'Moving…'
-                      : next === 'confirmed'
-                        ? 'Confirm goods'
-                        : `Mark ${next}`}
-                  </button>
-                );
-              })}
-            </div>
-            {order.money.codDue > 0 && (
-              <p className="text-[11px] text-muted-foreground font-normal">
-                Collect the cash before marking this order delivered.
-              </p>
-            )}
-          </div>
-        ) : (
-          <p className="rounded-xl border border-neutral-200 bg-white p-3 text-[12px] font-normal text-muted-foreground">
-            This order has reached {order.status} and cannot change.
-          </p>
-        )}
-
-        <div className="rounded-xl border border-neutral-200 bg-white p-3">
-          <p className="text-[13px] font-medium text-black mb-2">
-            Items
-          </p>
-          <div className="space-y-1.5">
-            {order.items.map((item) =>
-              item.lineStatus === 'rejected' ? (
-                <div key={item.id} className="rounded-lg bg-neutral-50 px-2 py-1.5">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-[12px] font-normal text-neutral-400 line-through">
-                      {item.quantity} × {item.name}
-                    </span>
-                    <span className="text-[12px] font-normal text-neutral-400 line-through">
-                      {formatUgx(item.lineTotal)}
-                    </span>
-                  </div>
-                  <p className="text-[11px] font-normal text-red-600">
-                    Refused{item.rejectionNote ? ` — ${item.rejectionNote}` : ''}. Not supplied.
-                  </p>
-                </div>
-              ) : (
-                <div key={item.id} className="flex items-center justify-between gap-2">
-                  <span className="text-[12px] font-normal text-black">
-                    {item.quantity} × {item.name}
-                  </span>
-                  <span className="flex items-center gap-2">
-                    <span className="text-[12px] font-normal text-muted-foreground">
-                      {formatUgx(item.lineTotal)}
-                    </span>
-                    {canReject && (
-                      <LineReject
-                        itemName={item.name}
-                        busy={busy !== null}
-                        onSubmit={(noteText) => onRejectLine(item.id, noteText)}
-                      />
-                    )}
-                  </span>
-                </div>
-              ),
-            )}
-          </div>
-          <div className="mt-2 pt-2 border-t border-neutral-100 space-y-1">
-            <MoneyRow label="Subtotal" value={order.subtotal} />
-            <MoneyRow label="Delivery" value={order.shipping} />
-            <MoneyRow label="Tax" value={order.tax} />
-            <MoneyRow label="Total" value={order.total} strong />
-          </div>
-        </div>
-
-        {order.payments.length > 0 && (
-          <div className="rounded-xl border border-neutral-200 bg-white p-3">
-            <p className="text-[13px] font-medium text-black mb-2">
-              Payment
-            </p>
-            <div className="space-y-1.5">
-              {order.payments.map((payment) => (
-                <div key={payment.id}>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-[12px] font-normal text-black">
-                      {payment.provider}
-                      {payment.maskedCard ? ` ${payment.maskedCard}` : ''}
-                    </span>
-                    <span className="text-[12px] font-normal text-muted-foreground">
-                      {payment.status} · {formatUgx(payment.amount)}
-                    </span>
-                  </div>
-                  {payment.settledByEmail && (
-                    <p className="text-[10px] font-normal text-caption">
-                      {payment.channel === 'cod' ? 'Cash taken by' : 'Marked received by'} {payment.settledByEmail} · {payment.settledAt}
-                    </p>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {canRefund && order.money.refundable > 0 && (
-          <div className="rounded-xl border border-neutral-200 bg-white p-3 space-y-2">
-            <p className="text-[13px] font-medium text-black">
-              Record a refund
-            </p>
-            <p className="text-[11px] font-normal text-muted-foreground">
-              Pay the customer back first, then log it here. At most{' '}
-              {formatUgx(order.money.refundable)} on this order.
-            </p>
-            <RefundForm max={order.money.refundable} busy={refunding} onSubmit={refund} />
-          </div>
-        )}
-
-        {order.refunds.length > 0 && (
-          <div className="rounded-xl border border-neutral-200 bg-white p-3">
-            <p className="text-[13px] font-medium text-black mb-2">
-              Refunds
-            </p>
-            <div className="space-y-2">
-              {order.refunds.map((refund) => (
-                <div key={refund.id}>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-[12px] font-medium text-black">
-                      {refund.reference}
-                    </span>
-                    <span className="text-[12px] font-normal text-muted-foreground">
-                      {formatUgx(refund.amount)}
-                    </span>
-                  </div>
-                  <p className="text-[10px] font-normal text-caption">
-                    {refund.method.replace('_', ' ')} · {refund.createdByEmail ?? 'system'} ·{' '}
-                    {refund.createdAt}
-                  </p>
-                  <p className="text-[11px] font-normal text-muted-foreground">
-                    {refund.reason}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div className="rounded-xl border border-neutral-200 bg-white p-3">
-          <p className="text-[13px] font-medium text-black mb-2">
-            Timeline
-          </p>
-          <ol className="space-y-2">
-            {order.timeline.map((entry) => (
-              <li key={entry.id} className="flex gap-2">
-                <span className="mt-1 size-2 shrink-0 rounded-full bg-brand" />
-                <div className="min-w-0">
-                  <p className="text-[12px] font-normal text-black">
-                    {entry.fromStatus ? `${entry.fromStatus} → ` : ''}
-                    {entry.toStatus}
-                  </p>
-                  <p className="text-[11px] font-normal text-caption">
-                    {entry.changedByEmail ?? 'system'} · {entry.createdAt}
-                  </p>
-                  {entry.note && (
-                    <p className="text-[11px] font-normal text-muted-foreground">
-                      {entry.note}
-                    </p>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ol>
+        <div className="shrink-0 sm:text-right">
+          <p className="text-[11px] font-medium uppercase tracking-[0.07em] text-muted-foreground">Order total</p>
+          <p className="font-serif text-[30px] leading-9 tabular-nums text-ink">{formatUgx(order.total)}</p>
         </div>
       </div>
+
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="min-w-0 space-y-5">
+          {/* What to do next, first. */}
+          {order.nextStatuses.length > 0 ? (
+            <Panel title="Next step" meta={nextHint(order, hasPaidWay)}>
+              <div className="space-y-3">
+                <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note for the timeline (optional, the customer sees it)" className={inputClass} />
+                <div className="flex flex-wrap items-center gap-2">
+                  {forward.map((next, index) => {
+                    const blocked = (next === 'delivered' && order.money.codDue > 0) || (next === 'confirmed' && !hasPaidWay);
+                    return (
+                      <Button
+                        key={next}
+                        variant={index === 0 ? 'primary' : 'secondary'}
+                        disabled={busy !== null || blocked}
+                        title={blocked ? (next === 'delivered' ? 'Collect the cash first' : 'Wait for payment or cash on delivery') : undefined}
+                        onClick={() => step(next, () => onMove(next, note), () => setNote(''))}
+                      >
+                        {busy === next ? 'Saving…' : NEXT_ACTION[next]}
+                      </Button>
+                    );
+                  })}
+                  {canCancel && (
+                    <Button variant="quiet-danger" className="ml-auto" disabled={busy !== null} onClick={() => step('cancelled', () => onMove('cancelled', note), () => setNote(''))}>
+                      {busy === 'cancelled' ? 'Cancelling…' : 'Cancel order'}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </Panel>
+          ) : (
+            <Note>This order is {STATUS_LABEL[order.status].toLowerCase()} and cannot move any further.</Note>
+          )}
+
+          <Panel flush title="Basket" meta={`${order.items.length} line${order.items.length === 1 ? '' : 's'}`}>
+            <Table>
+              <thead>
+                <tr>
+                  <Th>Item</Th>
+                  <Th align="right">Qty</Th>
+                  <Th align="right">Price</Th>
+                  <Th align="right">Line</Th>
+                  {canReject && <Th className="w-0" />}
+                </tr>
+              </thead>
+              <tbody>
+                {order.items.map((item) =>
+                  item.lineStatus === 'rejected' ? (
+                    <tr key={item.id} className="bg-paper/50">
+                      <Td>
+                        <span className="block text-muted-foreground line-through">{item.name}</span>
+                        <span className="block text-[12px] text-red-700">Refused{item.rejectionNote ? `: ${item.rejectionNote}` : ''}</span>
+                      </Td>
+                      <Td align="right" className="text-muted-foreground line-through">
+                        {item.quantity}
+                      </Td>
+                      <Td align="right" className="text-muted-foreground line-through">
+                        {formatUgx(item.priceValue)}
+                      </Td>
+                      <Td align="right" className="text-muted-foreground line-through">
+                        {formatUgx(item.lineTotal)}
+                      </Td>
+                      {canReject && <Td />}
+                    </tr>
+                  ) : (
+                    <tr key={item.id}>
+                      <Td className="font-medium">{item.name}</Td>
+                      <Td align="right">{item.quantity}</Td>
+                      <Td align="right" className="text-muted-foreground">
+                        {formatUgx(item.priceValue)}
+                      </Td>
+                      <Td align="right">{formatUgx(item.lineTotal)}</Td>
+                      {canReject && (
+                        <Td align="right">
+                          <LineReject itemName={item.name} busy={busy !== null} onSubmit={(text) => onRejectLine(item.id, text)} />
+                        </Td>
+                      )}
+                    </tr>
+                  ),
+                )}
+              </tbody>
+            </Table>
+            <dl className="space-y-1 border-t border-line px-4 py-3 text-[13px]">
+              <Sum label="Subtotal" value={formatUgx(order.subtotal)} />
+              {order.discount > 0 && <Sum label={`Discount${order.promoCode ? ` (${order.promoCode})` : ''}`} value={`−${formatUgx(order.discount)}`} />}
+              <Sum label="Delivery" value={order.shipping === 0 ? 'Free' : formatUgx(order.shipping)} />
+              {order.tax > 0 && <Sum label="Tax" value={formatUgx(order.tax)} />}
+              <Sum label="Total" value={formatUgx(order.total)} strong />
+            </dl>
+          </Panel>
+
+          <Panel title="Timeline">
+            <ol className="relative space-y-4 border-l border-line pl-5">
+              {order.timeline.map((entry) => (
+                <li key={entry.id} className="relative">
+                  <span className="absolute -left-[25px] top-1 size-2.5 rounded-full border-2 border-white bg-brand" />
+                  <p className="text-[13px] text-ink">
+                    {entry.fromStatus ? `${STATUS_LABEL[entry.fromStatus as OrderStatus] ?? entry.fromStatus} → ` : ''}
+                    <span className="font-medium">{STATUS_LABEL[entry.toStatus as OrderStatus] ?? entry.toStatus}</span>
+                  </p>
+                  {entry.note && <p className="text-[12.5px] text-muted-foreground">“{entry.note}”</p>}
+                  <p className="text-[11.5px] text-caption">
+                    {entry.changedByEmail ?? 'system'} · {formatDateTime(entry.createdAt)}
+                  </p>
+                </li>
+              ))}
+            </ol>
+          </Panel>
+        </div>
+
+        <div className="space-y-5">
+          <Panel title="Money">
+            <dl className="space-y-1 text-[13px]">
+              <Sum label="Received" value={order.money.paid > 0 ? formatUgx(order.money.paid) : '—'} />
+              {order.money.codDue > 0 && <Sum label="Cash to collect" value={formatUgx(order.money.codDue)} tone="gold" />}
+              {order.money.refunded > 0 && (
+                <>
+                  <Sum label="Refunded" value={`−${formatUgx(order.money.refunded)}`} />
+                  <Sum label="Kept" value={formatUgx(order.money.paid - order.money.refunded)} strong />
+                </>
+              )}
+            </dl>
+
+            {order.money.refundDue && (
+              <div className="mt-3">
+                <Note tone="red">
+                  Cancelled, but {formatUgx(order.money.refundable)} has not been paid back yet.
+                </Note>
+              </div>
+            )}
+
+            {order.money.codDue > 0 && (
+              <Button variant="primary" className="mt-3 w-full" disabled={busy !== null} onClick={() => step('collect', onCollect)}>
+                {busy === 'collect' ? 'Recording…' : `Took ${formatUgx(order.money.codDue)} in cash`}
+              </Button>
+            )}
+
+            {awaitingTotal > 0 && (
+              <div className="mt-3 space-y-2 rounded-md border border-brand-gold/30 bg-[#faf4e8] p-3">
+                <p className="text-[12.5px] leading-5 text-brand-gold-deep">
+                  {formatUgx(awaitingTotal)} was requested through {[...new Set(awaiting.map((p) => PROVIDER[p.provider] ?? p.provider))].join(', ')} and has not been
+                  confirmed. Check the merchant line, then record it.
+                </p>
+                <input value={providerRef} onChange={(e) => setProviderRef(e.target.value)} placeholder="Transaction ID (optional)" className={inputClass} />
+                <Button
+                  variant="primary"
+                  className="w-full"
+                  disabled={busy !== null}
+                  onClick={() => step('paid', () => onMarkPaid(providerRef.trim() || undefined), () => setProviderRef(''))}
+                >
+                  {busy === 'paid' ? 'Recording…' : `Mark ${formatUgx(awaitingTotal)} received`}
+                </Button>
+              </div>
+            )}
+
+            {order.payments.length > 0 && (
+              <div className="mt-4 border-t border-line pt-3">
+                <p className="mb-2 text-[11px] font-medium uppercase tracking-[0.07em] text-muted-foreground">Payment attempts</p>
+                <ul className="space-y-2.5">
+                  {order.payments.map((payment) => (
+                    <li key={payment.id} className="text-[12.5px]">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-ink">{PROVIDER[payment.provider] ?? CHANNEL[payment.channel] ?? payment.provider}</span>
+                        <span className="tabular-nums text-ink">{formatUgx(payment.amount)}</span>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-2 text-muted-foreground">
+                        <span>
+                          {PAYMENT_STATUS[payment.status] ?? payment.status}
+                          {payment.payerPhone ? ` · ${payment.payerPhone}` : ''}
+                        </span>
+                        <span className="font-mono text-[11px] text-caption">{payment.reference}</span>
+                      </div>
+                      {payment.failureReason && payment.status !== 'succeeded' && <p className="text-[11.5px] text-red-700">{payment.failureReason}</p>}
+                      {payment.settledByEmail && (
+                        <p className="text-[11.5px] text-caption">
+                          {payment.channel === 'cod' ? 'Cash taken by' : 'Recorded by'} {payment.settledByEmail}
+                          {payment.settledAt ? `, ${formatDateTime(payment.settledAt)}` : ''}
+                        </p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </Panel>
+
+          <DelivererCard order={order} onAssigned={onAssigned} report={report} />
+
+          {canRefund && order.money.refundable > 0 && (
+            <Panel title="Record a refund" meta={`Pay the customer back first. At most ${formatUgx(order.money.refundable)}.`}>
+              <RefundForm max={order.money.refundable} busy={busy === 'refund'} onSubmit={(draft) => step('refund', () => onRefund(draft))} />
+            </Panel>
+          )}
+
+          {order.refunds.length > 0 && (
+            <Panel title="Refunds">
+              <ul className="space-y-2.5">
+                {order.refunds.map((refund) => (
+                  <li key={refund.id} className="text-[12.5px]">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="font-mono text-[12px]">{refund.reference}</span>
+                      <span className="tabular-nums text-red-700">−{formatUgx(refund.amount)}</span>
+                    </div>
+                    <p className="text-muted-foreground">{refund.reason}</p>
+                    <p className="text-[11.5px] text-caption">
+                      {refund.method.replace('_', ' ')} · {refund.createdByEmail ?? 'system'} · {formatDateTime(refund.createdAt)}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </Panel>
+          )}
+        </div>
+      </div>
+    </Page>
+  );
+}
+
+function nextHint(order: OrderDetail, hasPaidWay: boolean) {
+  if (order.status === 'pending' && !hasPaidWay) return 'Waiting for the customer to pay or choose cash on delivery.';
+  if (order.status === 'pending') return 'Check the goods are on the shelf, then confirm.';
+  if (order.money.codDue > 0 && order.nextStatuses.includes('delivered')) return 'Collect the cash before marking it delivered.';
+  if (order.status === 'confirmed') return 'Pack the basket.';
+  if (order.status === 'processing') return 'Name a deliverer and send it out.';
+  if (order.status === 'shipped') return 'Mark delivered when the customer has it.';
+  return '';
+}
+
+function Sum({ label, value, strong, tone }: { label: string; value: string; strong?: boolean; tone?: 'gold' }) {
+  return (
+    <div className={cx('flex items-baseline justify-between gap-3', strong && 'border-t border-line pt-1.5 font-medium')}>
+      <dt className={strong ? 'text-ink' : 'text-muted-foreground'}>{label}</dt>
+      <dd className={cx('tabular-nums', tone === 'gold' ? 'text-brand-gold-deep' : 'text-ink', strong && 'text-[15px]')}>{value}</dd>
     </div>
   );
 }
 
-/**
- * Refuse one line of an open order.
- *
- * A small inline prompt rather than a modal, because the reason is the whole
- * point — it is what the customer reads beside the struck-out line and what the
- * refund cites. Leaving it blank is not offered.
- */
-function LineReject({
-  itemName,
-  busy,
-  onSubmit,
-}: {
-  itemName: string;
-  busy: boolean;
-  onSubmit: (note: string) => Promise<void>;
-}) {
+/** Refuse one line of an open order, with the reason the customer will read. */
+function LineReject({ itemName, busy, onSubmit }: { itemName: string; busy: boolean; onSubmit: (note: string) => Promise<boolean> }) {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
 
-  const submit = async () => {
-    const text = note.trim();
-    if (text.length < 3) return;
-    setSending(true);
-    await onSubmit(text);
-    setSending(false);
-    setNote('');
-    setOpen(false);
-  };
-
   if (!open) {
     return (
-      <button
-        onClick={() => setOpen(true)}
-        disabled={busy}
-        className="text-[11px] font-medium text-red-600 disabled:opacity-40"
-      >
+      <Button size="sm" variant="quiet-danger" disabled={busy} onClick={() => setOpen(true)}>
         Refuse
-      </button>
+      </Button>
     );
   }
 
   return (
-    <div className="w-full space-y-1.5 rounded-lg border border-red-200 bg-red-50 p-2">
-      <p className="text-[11px] font-medium text-red-700">
-        Cannot supply {itemName}? Its goods go back on the shelf and its money is handled.
-      </p>
-      <input
-        value={note}
-        onChange={(e) => setNote(e.target.value)}
-        placeholder="Reason shown to the customer"
-        className="w-full rounded-lg border border-neutral-200 px-2 py-1.5 text-[12px] font-normal"
-      />
-      <div className="flex gap-1.5">
-        <button
-          onClick={submit}
+    <span className="flex min-w-[260px] flex-col gap-1.5 text-left">
+      <input value={note} onChange={(e) => setNote(e.target.value)} placeholder={`Why ${itemName} can't be supplied`} className={cx(inputClass, 'h-8')} autoFocus />
+      <span className="flex justify-end gap-1">
+        <Button size="sm" onClick={() => setOpen(false)} disabled={sending}>
+          Keep
+        </Button>
+        <Button
+          size="sm"
+          variant="danger"
           disabled={sending || note.trim().length < 3}
-          className="flex-1 rounded-lg bg-red-600 py-1.5 text-[12px] font-medium text-white disabled:opacity-50"
+          onClick={async () => {
+            setSending(true);
+            const ok = await onSubmit(note.trim());
+            setSending(false);
+            if (ok) {
+              setNote('');
+              setOpen(false);
+            }
+          }}
         >
-          {sending ? 'Refusing…' : 'Refuse this line'}
-        </button>
-        <button
-          onClick={() => setOpen(false)}
-          disabled={sending}
-          className="rounded-lg border border-neutral-300 px-3 py-1.5 text-[12px] font-medium text-black"
-        >
-          Cancel
-        </button>
-      </div>
-    </div>
+          {sending ? 'Refusing…' : 'Refuse line'}
+        </Button>
+      </span>
+    </span>
   );
 }
 
-function RefundForm({
-  max,
-  busy,
-  onSubmit,
-}: {
-  max: number;
-  busy: boolean;
-  onSubmit: (draft: RefundDraft) => Promise<void>;
-}) {
+function RefundForm({ max, busy, onSubmit }: { max: number; busy: boolean; onSubmit: (draft: RefundDraft) => Promise<void> }) {
   const [amount, setAmount] = useState(String(max));
-  const [method, setMethod] = useState<RefundDraft['method']>('cash');
+  const [method, setMethod] = useState<RefundDraft['method']>('mobile_money');
   const [reason, setReason] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
+
+  useEffect(() => setAmount(String(max)), [max]);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (busy) return;
-
     const value = Number.parseInt(amount, 10);
-    if (!Number.isFinite(value) || value <= 0) {
-      setProblem('Enter an amount greater than zero.');
-      return;
-    }
-    if (value > max) {
-      setProblem(`At most ${formatUgx(max)} can be refunded.`);
-      return;
-    }
-    if (reason.trim().length < 3) {
-      setProblem('Say why the money is going back.');
-      return;
-    }
-
+    if (!Number.isFinite(value) || value <= 0) return setProblem('Enter an amount greater than zero.');
+    if (value > max) return setProblem(`At most ${formatUgx(max)} can be refunded.`);
+    if (reason.trim().length < 3) return setProblem('Say why the money is going back.');
     setProblem(null);
     await onSubmit({ amount: value, method, reason: reason.trim() });
     setReason('');
   };
 
   return (
-    <form onSubmit={submit} className="space-y-2">
-      <label className="block text-[11px] font-normal text-muted-foreground">
-        Amount
-        <input
-          value={amount}
-          onChange={(e) => setAmount(e.target.value.replace(/[^0-9]/g, ''))}
-          inputMode="numeric"
-          className="mt-1 w-full border border-neutral-200 rounded-lg px-3 py-2 text-[13px] font-normal"
-        />
-      </label>
-
-      <label className="block text-[11px] font-normal text-muted-foreground">
-        Paid back by
-        <select
-          value={method}
-          onChange={(e) => setMethod(e.target.value as RefundDraft['method'])}
-          className="mt-1 w-full border border-neutral-200 rounded-lg px-3 py-2 text-[13px] font-normal bg-white"
-        >
-          <option value="cash">Cash</option>
-          <option value="mobile_money">Mobile money</option>
-          <option value="wallet">Bank or wallet</option>
-        </select>
-      </label>
-
-      <label className="block text-[11px] font-normal text-muted-foreground">
-        Reason
-        <input
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-          placeholder="e.g. damaged tomatoes, customer cancelled"
-          className="mt-1 w-full border border-neutral-200 rounded-lg px-3 py-2 text-[13px] font-normal"
-        />
-      </label>
-
-      {problem && (
-        <p className="text-[11px] text-red-700 font-normal">{problem}</p>
-      )}
-
-      <button
-        type="submit"
-        disabled={busy}
-        className="w-full rounded-lg border border-brand text-brand py-2 text-[12px] font-medium disabled:opacity-50"
-      >
-        {busy ? 'Recording…' : 'Record this refund'}
-      </button>
+    <form onSubmit={submit} className="space-y-3">
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Amount (USh)">
+          <input value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9]/g, ''))} inputMode="numeric" className={cx(inputClass, 'tabular-nums')} />
+        </Field>
+        <Field label="Paid back by">
+          <select value={method} onChange={(e) => setMethod(e.target.value as RefundDraft['method'])} className={inputClass}>
+            <option value="mobile_money">Mobile money</option>
+            <option value="cash">Cash</option>
+            <option value="wallet">Bank or wallet</option>
+          </select>
+        </Field>
+      </div>
+      <Field label="Reason" hint="The customer sees this on their order.">
+        <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. tomatoes were damaged" className={inputClass} />
+      </Field>
+      {problem && <p className="text-[12.5px] text-red-700">{problem}</p>}
+      <Button type="submit" variant="secondary" disabled={busy} className="w-full">
+        {busy ? 'Recording…' : 'Record refund'}
+      </Button>
     </form>
   );
 }
 
-function MoneyRow({
-  label,
-  value,
-  strong,
-  zeroLabel = 'Free',
-}: {
-  label: string;
-  value: number;
-  strong?: boolean;
-  zeroLabel?: string;
-}) {
-  return (
-    <div className="flex items-baseline justify-between">
-      <span className="text-[12px] font-normal text-muted-foreground">{label}</span>
-      <span
-        className={`text-[12px] font-normal ${
-          strong ? 'text-brand font-semibold' : 'text-black'
-        }`}
-      >
-        {value === 0 ? zeroLabel : formatUgx(value)}
-      </span>
-    </div>
-  );
-}
 /**
- * Who is carrying this basket.
- *
- * The roster shown is the order's own market, not whatever the switcher happens
- * to be on: handing a Kampala order to an Mbarara deliverer is refused by the
- * server, and the console should not offer it in the first place.
+ * Who is carrying this basket. The roster offered is the order's own market:
+ * handing a Kampala order to an Mbarara deliverer is refused by the server.
  */
 function DelivererCard({
   order,
   onAssigned,
-  onError,
+  report,
 }: {
   order: OrderDetail;
   onAssigned: (assigned: { delivererId: number | null; deliverer: string | null }) => void;
-  onError: (message: string | null) => void;
+  report?: Report;
 }) {
   const [options, setOptions] = useState<WorkerRow[]>([]);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    listWorkers({ kind: 'deliverer', available: true, marketId: order.marketId ?? undefined }).then(
-      (result) => {
-        if (cancelled || !result?.ok) return;
-        setOptions(result.data);
-      },
-    );
+    listWorkers({ kind: 'deliverer', available: true, marketId: order.marketId ?? undefined }).then((result) => {
+      if (!cancelled && result?.ok) setOptions(result.data);
+    });
     return () => {
       cancelled = true;
     };
@@ -1018,49 +788,40 @@ function DelivererCard({
 
   const choose = async (value: string) => {
     setBusy(true);
-    onError(null);
     const result = await assignDeliverer(order.id, value === '' ? null : Number(value));
     setBusy(false);
-    if (!result) return onError('Could not reach the service.');
-    if (!result.ok) return onError(result.error);
-    onAssigned({
-      delivererId: result.data.delivererId,
-      deliverer: result.data.deliverer ?? null,
-    });
+    if (!result) return report?.fail('Could not reach the service.');
+    if (!result.ok) return report?.fail(result.error);
+    onAssigned({ delivererId: result.data.delivererId, deliverer: result.data.deliverer ?? null });
+    report?.flash(result.data.deliverer ? `${result.data.deliverer} is carrying ${order.reference}.` : 'Deliverer cleared.');
   };
 
   const closed = order.status === 'delivered' || order.status === 'cancelled';
+  // The current deliverer may be marked off since; keep them in the list.
+  const listed = order.delivererId && !options.some((w) => w.id === order.delivererId)
+    ? [{ id: order.delivererId, name: order.deliverer ?? `#${order.delivererId}`, phone: null } as unknown as WorkerRow, ...options]
+    : options;
 
   return (
-    <div className="rounded-xl border border-neutral-200 bg-white p-3">
-      <p className="text-[12px] font-medium text-black">Deliverer</p>
+    <Panel title="Deliverer">
       {closed ? (
-        <p className="mt-1 text-[12px] font-normal text-muted-foreground">
-          {order.deliverer ? `Carried by ${order.deliverer}.` : 'Nobody was named for this one.'}
-        </p>
+        <p className="text-[13px] text-muted-foreground">{order.deliverer ? `Carried by ${order.deliverer}.` : 'Nobody was named for this one.'}</p>
       ) : (
         <>
-          <select
-            value={order.delivererId == null ? '' : String(order.delivererId)}
-            disabled={busy}
-            onChange={(event) => choose(event.target.value)}
-            className="mt-1 w-full rounded-lg border border-neutral-200 bg-white px-2 py-1.5 text-[12px] disabled:bg-neutral-100"
-          >
+          <select value={order.delivererId == null ? '' : String(order.delivererId)} disabled={busy} onChange={(event) => choose(event.target.value)} className={inputClass}>
             <option value="">Nobody yet</option>
-            {options.map((worker) => (
+            {listed.map((worker) => (
               <option key={worker.id} value={String(worker.id)}>
                 {worker.name}
                 {worker.phone ? ` · ${worker.phone}` : ''}
               </option>
             ))}
           </select>
-          <p className="mt-1 text-[11px] font-normal text-muted-foreground">
-            {options.length === 0
-              ? 'No deliverer on this market’s roster is available. Add one under People.'
-              : 'Naming who is out with the basket is what puts a delivery on the board.'}
+          <p className="mt-1.5 text-[12px] text-muted-foreground">
+            {options.length === 0 ? 'Nobody on this market’s roster is available. Add a deliverer under People.' : 'Shown on the customer’s tracking page once named.'}
           </p>
         </>
       )}
-    </div>
+    </Panel>
   );
 }

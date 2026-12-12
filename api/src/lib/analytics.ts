@@ -184,6 +184,15 @@ export async function overview(filters: WindowFilters) {
     .from(products)
     .where(and(eq(products.active, true), marketOn(products.marketId, filters)));
 
+  // Money that went back out, in the same window and market as the orders it
+  // belonged to. Without it "revenue" overstates what the market kept.
+  const [refundRow] = await queryRows<{ count: string; amount: string }>(sql`
+    SELECT count(*) AS count, coalesce(sum(r.amount), 0) AS amount
+    FROM refunds r
+    INNER JOIN ${orders} ON ${orders.id} = r.order_id
+    WHERE r.status = 'recorded' AND ${orderWindow(filters)}
+  `);
+
   const ordersCount = Number(totalsRow?.orders ?? 0);
   const revenue = Number(totalsRow?.revenue ?? 0);
 
@@ -214,6 +223,7 @@ export async function overview(filters: WindowFilters) {
       lowStock: stockRows.filter((row) => Number(row.stock) > 0 && Number(row.stock) <= Number(row.threshold)).length,
       outOfStock: stockRows.filter((row) => Number(row.stock) <= 0).length,
     },
+    refunds: { count: Number(refundRow?.count ?? 0), amount: Number(refundRow?.amount ?? 0) },
     newCustomers: Number(signupsRow?.total ?? 0),
     // Said out loud so the console can label the one number that is not the
     // market's own.

@@ -23,13 +23,15 @@ export const dynamic = 'force-dynamic';
  */
 function audienceFor(admin: AdminIdentity) {
   const addressed = eq(notifications.adminId, admin.id);
+  // A staff broadcast is addressed to nobody: no admin AND no customer. Rows
+  // written for a customer also leave adminId null, and without the customer
+  // check every shopper's private notices ("we received your payment") showed
+  // up in the staff console — and "mark all read" ticked them off for them.
+  const unaddressed = and(isNull(notifications.adminId), isNull(notifications.customerId));
   const broadcast =
     admin.marketId === null
-      ? isNull(notifications.adminId)
-      : and(
-          isNull(notifications.adminId),
-          visibleMarketFilter(admin, notifications.marketId),
-        );
+      ? unaddressed
+      : and(unaddressed, visibleMarketFilter(admin, notifications.marketId));
 
   return or(addressed, broadcast);
 }

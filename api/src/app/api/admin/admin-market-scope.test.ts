@@ -51,6 +51,12 @@ db.insert = () => ({
   },
 });
 
+// Creating a product writes its opening count through the ledger in one
+// transaction; the fake hands the same builder to the callback.
+db.transaction = async (fn: (tx: unknown) => unknown) => fn(db);
+const { recordMovement } = vi.hoisted(() => ({ recordMovement: vi.fn(async () => ({ stock: 4 })) }));
+vi.mock('@/lib/stockLedger', () => ({ recordMovement }));
+
 vi.mock('@/db', () => ({ db, queryRows: vi.fn() }));
 vi.mock('@/lib/catalogue', async () => {
   const real = await vi.importActual<typeof import('@/lib/catalogue')>('@/lib/catalogue');
@@ -132,8 +138,11 @@ describe('admin catalogue market scope', () => {
     );
 
     expect(response.status).toBe(201);
-    const written = state.values[0] as { marketId: number };
+    const written = state.values[0] as { marketId: number; stock: number };
     expect(written.marketId).toBe(7);
+    // The opening count is a ledger movement, not a number written straight in.
+    expect(written.stock).toBe(0);
+    expect(recordMovement).toHaveBeenCalledWith(expect.objectContaining({ delta: 4, reason: 'opening' }), expect.anything());
   });
 
   it('makes the platform tier choose a market instead of silently creating orphans', async () => {

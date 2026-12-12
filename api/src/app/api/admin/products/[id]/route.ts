@@ -107,7 +107,8 @@ export async function PATCH(request: Request, { params }: Ctx) {
   if (input.imageDataUrl) {
     try {
       const stored = await storeProductImage(input.imageDataUrl);
-      set.imageFiles = [...existing.imageFiles, `uploads/${stored.filename}`];
+      // Newest first: the shop and the console show the first image.
+      set.imageFiles = [`uploads/${stored.filename}`, ...existing.imageFiles];
     } catch (err) {
       return error(err instanceof Error ? err.message : 'Image could not be stored', 422);
     }

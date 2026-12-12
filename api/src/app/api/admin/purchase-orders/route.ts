@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { marketScope } from '@/lib/marketScope';
 import { z } from 'zod';
 import { db } from '@/db';
@@ -69,7 +69,41 @@ export async function GET(request: Request) {
         orderBy: (t, { desc }) => [desc(t.createdAt)],
       });
 
-  return json({ data: rows, meta: { total: rows.length } });
+  // Enrich the list with what a buyer reads first: who it is from, how many
+  // lines and what it costs. Two grouped queries, not one per order.
+  const ids = rows.map((row) => row.id);
+  const supplierIds = [...new Set(rows.map((row) => row.supplierId))];
+  const [lineTotals, supplierRows] = await Promise.all([
+    ids.length
+      ? db
+          .select({
+            purchaseOrderId: purchaseOrderItems.purchaseOrderId,
+            lines: sql<number>`count(*)`,
+            cost: sql<number>`coalesce(sum(${purchaseOrderItems.quantity} * ${purchaseOrderItems.unitPrice}), 0)`,
+          })
+          .from(purchaseOrderItems)
+          .where(inArray(purchaseOrderItems.purchaseOrderId, ids))
+          .groupBy(purchaseOrderItems.purchaseOrderId)
+      : Promise.resolve([]),
+    supplierIds.length
+      ? db
+          .select({ id: suppliers.id, name: suppliers.name })
+          .from(suppliers)
+          .where(inArray(suppliers.id, supplierIds))
+      : Promise.resolve([]),
+  ]);
+  const totals = new Map(lineTotals.map((row) => [row.purchaseOrderId, row]));
+  const names = new Map(supplierRows.map((row) => [row.id, row.name]));
+
+  return json({
+    data: rows.map((row) => ({
+      ...row,
+      supplierName: names.get(row.supplierId) ?? null,
+      lineCount: Number(totals.get(row.id)?.lines ?? 0),
+      totalCost: Number(totals.get(row.id)?.cost ?? 0),
+    })),
+    meta: { total: rows.length },
+  });
 }
 
 export async function POST(request: Request) {

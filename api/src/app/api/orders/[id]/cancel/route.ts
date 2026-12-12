@@ -8,6 +8,7 @@ import { getCurrentCustomer } from '@/lib/customerSession';
 import { allow } from '@/lib/rateLimit';
 import { publishOrderEvent } from '@/lib/orderEvents';
 import { cancelOrder, customerCancelBlocker } from '@/lib/orderCancellation';
+import { createSystemNotification } from '@/lib/notifications';
 import { customerOrderView } from '@/lib/customerOrderView';
 
 /**
@@ -121,6 +122,21 @@ export async function POST(request: Request, { params }: Ctx) {
     refunds: orderRefunds,
     timeline,
   });
+
+  // The market hears about it in its notices, not only on the live feed, and
+  // is told plainly when money has to go back.
+  try {
+    await createSystemNotification({
+      marketId: cancelled.marketId ?? null,
+      type: 'order',
+      title: view.money.refundDue ? `Refund due: ${cancelled.reference}` : `Cancelled by customer: ${cancelled.reference}`,
+      message: view.money.refundDue
+        ? `${cancelled.customerName ?? 'The customer'} cancelled ${cancelled.reference}. ${cancelled.currency} ${view.money.net.toLocaleString('en-US')} was paid and has to be refunded.`
+        : `${cancelled.customerName ?? 'The customer'} cancelled ${cancelled.reference}. Its stock is back on the shelf.`,
+    });
+  } catch (err) {
+    console.error('staff cancellation notice failed', cancelled.reference, err);
+  }
 
   return json({
     data: view,

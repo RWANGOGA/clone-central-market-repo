@@ -32,7 +32,7 @@ export async function GET(request: Request) {
   });
   if (!parsed.success) return error(parsed.error.issues[0]?.message ?? 'Invalid query', 422);
 
-  const { rows, total } = await listActivity({ ...parsed.data, admin });
+  const { rows, total } = await listActivity({ ...parsed.data, admin, marketId: market.marketId });
 
   return json({
     data: rows,

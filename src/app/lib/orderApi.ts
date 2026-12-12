@@ -119,6 +119,8 @@ export type TimelineEntry = {
 export type OrderDetail = OrderRow & {
   customerId: number;
   subtotal: number;
+  discount: number;
+  promoCode: string | null;
   shipping: number;
   tax: number;
   shippingAddress: {

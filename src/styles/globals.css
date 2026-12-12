@@ -49,6 +49,14 @@
   /* The secondary grey for meta lines (source - date - read time). */
   --caption: #9a9a9a;
 
+  /* Staff console: a market ledger rather than a shop window. Warm paper, ruled
+     lines, a deep olive rail taken from the brand, ink that is not pure black. */
+  --rail: #1d2915;
+  --rail-ink: #e9e5d6;
+  --paper: #f4f2ea;
+  --line: #e0dbcd;
+  --ink: #1f1e19;
+
   /*
    * Status colours shared by the storefront and the staff console, so a
    * "confirmed" green or a "processing" blue is one decision, not a hex typed
@@ -153,6 +161,8 @@
    */
   --font-sans: 'Inter Variable', ui-sans-serif, system-ui, 'Segoe UI', Roboto, sans-serif;
   --font-serif: 'Newsreader Variable', Georgia, 'Times New Roman', serif;
+  /* Order and payment references in the staff console. Never Courier. */
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', 'Segoe UI Mono', 'Roboto Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace;
 
   /*
    * The scale a page is built from. Sizes are rem so they respect the root, and
@@ -179,6 +189,11 @@
   --color-brand-gold: var(--brand-gold);
   --color-brand-gold-deep: var(--brand-gold-deep);
   --color-caption: var(--caption);
+  --color-rail: var(--rail);
+  --color-rail-ink: var(--rail-ink);
+  --color-paper: var(--paper);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
   --color-success: var(--success);
   --color-info: var(--info);
 

@@ -8,6 +8,7 @@ import { describeStock, stockState } from '@/lib/stock';
 import { storeProductImage } from '@/lib/uploads';
 import { error, json } from '@/lib/http';
 import { recordActivity } from '@/lib/activity';
+import { recordMovement } from '@/lib/stockLedger';
 
 /**
  * Catalogue management.
@@ -106,7 +107,11 @@ export async function POST(request: Request) {
     }
   }
 
-  const [created] = await db
+  // The stock column is a cached total of the ledger, so the opening count is
+  // written as an `opening` movement in the same transaction. Inserting the
+  // number directly left every new product "unreconciled" on the Stock screen.
+  const created = await db.transaction(async (tx) => {
+  const [row] = await tx
     .insert(products)
     .values({
       slug,
@@ -118,7 +123,7 @@ export async function POST(request: Request) {
       priceLabel: priceLabelFor(input.priceValue, input.unit),
       currency: 'UGX',
       unit: input.unit,
-      stock: input.stock,
+      stock: 0,
       dietary: input.dietary,
       imageFiles,
       marketId: marketId.marketId,
@@ -126,6 +131,22 @@ export async function POST(request: Request) {
       updatedAt: nowText,
     })
     .returning();
+  if (input.stock > 0) {
+    const opening = await recordMovement(
+      {
+        productId: row.id,
+        delta: input.stock,
+        reason: 'opening',
+        note: 'Opening count when the product was added',
+        actorAdminId: admin.id,
+        actorLabel: admin.email,
+      },
+      tx,
+    );
+    return { ...row, stock: opening.stock };
+  }
+  return row;
+  });
 
   await recordActivity({
     action: 'product.create',

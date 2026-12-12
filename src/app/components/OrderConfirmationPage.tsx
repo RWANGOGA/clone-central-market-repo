@@ -4,6 +4,7 @@ import DeliveryLocationMap from './DeliveryLocationMap';
 import { fetchOrder, type TrackedOrder } from '../lib/customerApi';
 import { formatUgx } from '../lib/currency';
 import { PageTitle } from './shared/PageTitle';
+import { formatStamp } from '../lib/time';
 
 interface OrderConfirmationPageProps {
   cartCount: number;
@@ -44,15 +45,42 @@ const STATUS_COPY: Record<string, { title: string; subtitle: string }> = {
 };
 
 function formatWhen(value: string): string {
-  const parsed = new Date(value.replace(' ', 'T'));
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleString('en-UG', {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return formatStamp(value, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) || value;
 }
+
+/** What each status is called on the customer's side of the counter. */
+const STATUS_NAME: Record<string, string> = {
+  pending: 'Order placed',
+  confirmed: 'Confirmed by the market',
+  processing: 'Being prepared',
+  shipped: 'Out for delivery',
+  delivered: 'Delivered',
+  cancelled: 'Cancelled',
+};
+
+const PROVIDER_NAME: Record<string, string> = {
+  mtn_momo: 'MTN Mobile Money',
+  airtel_money: 'Airtel Money',
+  utel_money: 'UTel Money',
+  interoperability: 'Bank or mobile wallet',
+  cod: 'Cash on delivery',
+};
+
+/** The same money states as the console, said from the customer's side. */
+const MONEY_FOR_CUSTOMER: Record<string, string> = {
+  unpaid: 'Not paid yet',
+  cod_due: 'Pay on delivery',
+  paid: 'Paid',
+  part_refunded: 'Partly refunded',
+  refunded: 'Refunded',
+  refund_due: 'Refund on its way',
+};
+
+const REFUND_METHOD: Record<string, string> = {
+  cash: 'in cash',
+  mobile_money: 'to your mobile money',
+  wallet: 'to your bank or wallet',
+};
 
 export default function OrderConfirmationPage({
   cartCount,
@@ -142,7 +170,20 @@ export default function OrderConfirmationPage({
     typeof address?.lat === 'number' && typeof address?.lng === 'number'
       ? { lat: address.lat, lng: address.lng, accuracyM: address.accuracyM }
       : null;
-  const copy = STATUS_COPY[status] ?? STATUS_COPY.pending;
+  const money = order?.money;
+  const refunds = (order?.refunds ?? []).filter((refund) => refund.status === 'recorded');
+  const baseCopy = STATUS_COPY[status] ?? STATUS_COPY.pending;
+  // "No money was taken" was printed on every cancelled order, including ones
+  // the customer had paid for and was still owed money back on.
+  const copy =
+    status === 'cancelled' && money?.refundDue
+      ? { title: baseCopy.title, subtitle: `You paid ${formatUgx(money.refundable)}. The market owes it back to you and will refund it.` }
+      : status === 'cancelled' && refunds.length > 0
+        ? { title: baseCopy.title, subtitle: 'Your money has been refunded. Any reserved stock has been returned.' }
+        : status === 'pending' && settled
+          ? { title: 'Waiting for the market', subtitle: 'Payment is sorted. The market will check your basket and confirm it.' }
+          : baseCopy;
+  const waiting = status === 'pending';
   const itemCount = order?.items.reduce((sum, item) => (item.lineStatus === 'rejected' ? sum : sum + item.quantity), 0) ?? 0;
 
   return (
@@ -189,6 +230,11 @@ export default function OrderConfirmationPage({
                   {status === 'cancelled' ? (
                     <svg className="size-4" fill="none" viewBox="0 0 24 24" stroke="white" strokeWidth="2.5">
                       <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                  ) : waiting ? (
+                    <svg className="size-4" fill="none" viewBox="0 0 24 24" stroke="white" strokeWidth="2.2">
+                      <circle cx="12" cy="12" r="8" />
+                      <path strokeLinecap="round" d="M12 8v4.5l3 1.8" />
                     </svg>
                   ) : (
                     <svg className="size-4" fill="none" viewBox="0 0 24 24" stroke="white" strokeWidth="2.5">
@@ -351,13 +397,77 @@ export default function OrderConfirmationPage({
                     )}
                     <div className="flex justify-between text-muted-foreground">
                       <span>Delivery</span>
-                      <span>{formatUgx(order.shipping)}</span>
+                      <span>{order.shipping === 0 ? 'Free' : formatUgx(order.shipping)}</span>
                     </div>
                     <div className="flex justify-between text-black font-medium text-[14px] pt-1">
                       <span>Total</span>
                       <span>{formatUgx(order.total)}</span>
                     </div>
                   </div>
+                </div>
+              )}
+
+              {/* Money: how it was paid, what is still owed, what came back. */}
+              {order && money && (payments.length > 0 || refunds.length > 0) && (
+                <div className="border border-neutral-200 rounded-xl p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-medium text-[14px] text-black">Payment</h3>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                        money.state === 'paid'
+                          ? 'bg-brand/10 text-brand'
+                          : money.state === 'cod_due'
+                            ? 'bg-brand-gold/15 text-brand-gold-deep'
+                            : money.state === 'refund_due'
+                              ? 'bg-red-50 text-red-700'
+                              : 'bg-neutral-100 text-neutral-600'
+                      }`}
+                    >
+                      {MONEY_FOR_CUSTOMER[money.state] ?? money.label}
+                    </span>
+                  </div>
+                  <div className="space-y-1 text-[12px]">
+                    {money.paid > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">Paid</span>
+                        <span className="text-black">{formatUgx(money.paid)}</span>
+                      </div>
+                    )}
+                    {money.codDue > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">To pay the rider in cash</span>
+                        <span className="text-black font-medium">{formatUgx(money.codDue)}</span>
+                      </div>
+                    )}
+                    {money.refunded > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">Refunded to you</span>
+                        <span className="text-brand">{formatUgx(money.refunded)}</span>
+                      </div>
+                    )}
+                    {money.refundDue && (
+                      <p className="rounded-lg bg-red-50 px-2.5 py-2 text-[12px] leading-[17px] text-red-700">
+                        {formatUgx(money.refundable)} is still owed back to you.
+                      </p>
+                    )}
+                  </div>
+                  {payments.filter((payment) => payment.status === 'succeeded' || payment.status === 'cod').map((payment) => (
+                    <p key={payment.reference} className="text-[11px] leading-[16px] text-caption">
+                      {payment.status === 'cod'
+                        ? 'Cash on delivery'
+                        : `${PROVIDER_NAME[payment.provider] ?? payment.provider}`}{' '}
+                      · {payment.reference}
+                    </p>
+                  ))}
+                  {refunds.map((refund) => (
+                    <div key={refund.reference} className="rounded-lg bg-neutral-50 px-2.5 py-2 text-[12px] leading-[17px]">
+                      <p className="text-black">
+                        {formatUgx(refund.amount)} refunded {REFUND_METHOD[refund.method] ?? ''}
+                      </p>
+                      <p className="text-muted-foreground">{refund.reason}</p>
+                      <p className="text-[11px] text-caption">{formatWhen(refund.createdAt)}</p>
+                    </div>
+                  ))}
                 </div>
               )}
 
@@ -406,8 +516,8 @@ export default function OrderConfirmationPage({
                       .map((event) => (
                         <div key={event.id} className="p-3 bg-white">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-medium text-[12px] text-black capitalize">
-                              {event.toStatus}
+                            <span className="font-medium text-[12px] text-black">
+                              {STATUS_NAME[event.toStatus] ?? event.toStatus}
                             </span>
                             <span className="font-normal text-[11px] text-caption">
                               {formatWhen(event.at)}

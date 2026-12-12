@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { formatStamp } from '../lib/time';
 import StatusBar from './shared/StatusBar';
 import svgPaths from "../imports/svg-s5y93igtx2";
 import { formatUgx } from "../lib/currency";
@@ -44,6 +45,8 @@ interface ProfilePageProps {
   onCartClick: () => void;
   onLogout: () => void;
   onShopClick: () => void;
+  /** Opens the tracking page for one of the customer's orders. */
+  onOpenOrder?: (reference: string) => void;
   onReorder: (reference: string) => Promise<ReorderOutcome | null>;
   cartCount: number;
 }
@@ -109,6 +112,7 @@ export default function ProfilePage({
   onLogout,
   onShopClick,
   onReorder,
+  onOpenOrder,
   cartCount
 }: ProfilePageProps) {
   const [activeTab, setActiveTab] = useState<Tab>('overview');
@@ -239,13 +243,15 @@ export default function ProfilePage({
   const displayPlace = [profile?.district || customerInfo.district, profile?.region || customerInfo.region].filter(Boolean).join(', ');
   const displayPlaceOrDefault = displayPlace || 'Kampala, Central Region';
 
-  const memberSince = profile?.createdAt ? new Date(profile.createdAt).toLocaleDateString('en-UG', { month: 'long', year: 'numeric' }) : '2024';
+  const memberSince = profile?.createdAt ? formatStamp(profile.createdAt, { month: 'long', year: 'numeric' }) : '2024';
 
   const totalOrders = orders.length;
-  // Cancelled orders never took money, so they should not inflate "total spent".
-  const totalSpent = orders
-    .filter((order) => order.status !== 'cancelled')
-    .reduce((sum, order) => sum + (order.total || 0), 0);
+  // What actually left the customer's pocket: payments received less refunds.
+  // Summing order totals counted unpaid baskets and ignored money paid back.
+  const totalSpent = orders.reduce(
+    (sum, order) => sum + (order.money ? order.money.paid - order.money.refunded : 0),
+    0,
+  );
   const activeOrders = orders.filter(o => ['pending', 'confirmed', 'processing', 'shipped'].includes(o.status));
   const deliveredOrders = orders.filter(o => o.status === 'delivered');
 
@@ -468,7 +474,7 @@ export default function ProfilePage({
         <div className="absolute border-[0px_0px_1px] border-neutral-200 border-solid inset-0 pointer-events-none shadow-[0px_0px_20px_0px_rgba(0,0,0,0.1)]" />
 
         {/* Mobile Nav */}
-        <div className="absolute bg-white h-16 left-0 overflow-clip right-0 top-[31px]">
+        <div className="absolute bg-white h-16 left-0 overflow-visible right-0 top-[31px] z-20">
           <div className="absolute bg-white h-[66px] left-0 top-0 w-[393px]" />
           <div
             className="absolute flex flex-col font-serif font-medium justify-center leading-[0] text-brand text-[24px] text-center text-nowrap top-9 tracking-[-0.24px] translate-x-[-50%] translate-y-[-50%]"
@@ -529,7 +535,7 @@ export default function ProfilePage({
 
           {/* Notifications Dropdown */}
           {showNotifications && (
-            <div className="absolute right-0 top-[52px] w-[320px] bg-white border border-neutral-200 rounded-xl shadow-lg z-50 max-h-[400px] overflow-y-auto">
+            <div className="absolute right-3 top-[52px] w-[min(340px,calc(100vw-24px))] bg-white border border-neutral-200 rounded-xl shadow-lg z-50 max-h-[420px] overflow-y-auto">
               <div className="p-3 border-b border-neutral-100 flex items-center justify-between">
                 <h3 className="font-medium text-[15px] text-black">Notifications</h3>
                 <div className="flex items-center gap-3">
@@ -557,7 +563,15 @@ export default function ProfilePage({
                     <button
                       key={notification.id}
                       type="button"
-                      onClick={() => handleMarkOneRead(notification.id)}
+                      onClick={() => {
+                        handleMarkOneRead(notification.id);
+                        // A notice about an order opens that order.
+                        const reference = `${notification.title} ${notification.message}`.match(/GRC-[A-Z0-9]{6,}/)?.[0];
+                        if (reference && onOpenOrder) {
+                          setShowNotifications(false);
+                          onOpenOrder(reference);
+                        }
+                      }}
                       className={`w-full text-left p-3 transition-colors hover:bg-neutral-50 ${notification.read ? 'bg-white' : 'bg-brand/5'}`}
                     >
                       <div className="flex items-start gap-2">
@@ -566,7 +580,7 @@ export default function ProfilePage({
                           <p className="text-[13px] font-medium text-black truncate">{notification.title}</p>
                           <p className="text-[12px] text-muted-foreground line-clamp-2">{notification.message}</p>
                           <p className="text-[11px] text-caption mt-1">
-                            {new Date(notification.createdAt).toLocaleDateString('en-UG', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                            {formatStamp(notification.createdAt, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
                           </p>
                         </div>
                       </div>
@@ -719,7 +733,7 @@ export default function ProfilePage({
                         <div>
                           <p className="text-[13px] font-medium text-black">#{order.reference}</p>
                           <p className="text-[12px] text-muted-foreground">
-                            {new Date(order.createdAt).toLocaleDateString('en-UG', { month: 'short', day: 'numeric', year: 'numeric' })} • {order.items.length} item{order.items.length !== 1 ? 's' : ''}
+                            {formatStamp(order.createdAt, { month: 'short', day: 'numeric', year: 'numeric' })} • {order.items.length} item{order.items.length !== 1 ? 's' : ''}
                           </p>
                         </div>
                         <div className="text-right">
@@ -818,7 +832,7 @@ export default function ProfilePage({
                         <span className={`${status.className} px-2 py-0.5 rounded text-[11px] font-semibold`}>{status.label}</span>
                       </div>
                       <p className="text-[12px] text-muted-foreground">
-                        {new Date(order.createdAt).toLocaleDateString('en-UG', { month: 'short', day: 'numeric', year: 'numeric' })} • {order.items.length} item{order.items.length !== 1 ? 's' : ''}
+                        {formatStamp(order.createdAt, { month: 'short', day: 'numeric', year: 'numeric' })} • {order.items.length} item{order.items.length !== 1 ? 's' : ''}
                       </p>
                       <div className="text-[13px] text-black pt-1 border-t border-neutral-100 space-y-1">
                         {order.items.map((item) => (
@@ -832,7 +846,24 @@ export default function ProfilePage({
                         <span className="text-[12px] text-muted-foreground">{order.region}{order.district ? `, ${order.district}` : ''}</span>
                         <span className="font-medium text-black">{formatUgx(order.total)}</span>
                       </div>
-                      <div className="flex justify-end pt-1">
+                      {order.money && order.money.state !== 'paid' && (
+                        <p className={`text-[12px] ${order.money.state === 'refund_due' ? 'text-red-700' : order.money.state === 'cod_due' ? 'text-brand-gold-deep' : 'text-muted-foreground'}`}>
+                          {order.money.state === 'unpaid' && order.status === 'pending' && 'Not paid yet'}
+                          {order.money.state === 'unpaid' && order.status === 'cancelled' && 'Nothing was charged'}
+                          {order.money.state === 'cod_due' && `Pay ${formatUgx(order.money.codDue)} in cash on delivery`}
+                          {order.money.state === 'refund_due' && `${formatUgx(order.money.refundable)} is being refunded to you`}
+                          {(order.money.state === 'refunded' || order.money.state === 'part_refunded') && `${formatUgx(order.money.refunded)} refunded to you`}
+                        </p>
+                      )}
+                      <div className="flex justify-end gap-2 pt-1">
+                        {onOpenOrder && (
+                          <button
+                            onClick={() => onOpenOrder(order.reference)}
+                            className="text-[12px] font-medium text-black border border-neutral-200 rounded-lg px-3 py-1.5 hover:bg-neutral-50 transition-colors"
+                          >
+                            {['pending', 'confirmed', 'processing', 'shipped'].includes(order.status) ? 'Track' : 'Details'}
+                          </button>
+                        )}
                         <button
                           onClick={() => handleReorder(order.reference)}
                           disabled={reorderingReference !== null}

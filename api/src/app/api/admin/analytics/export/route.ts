@@ -50,7 +50,7 @@ export async function GET(request: Request) {
       break;
     }
     case 'activity': {
-      const result = await listActivity({ from, to, limit: 1000, admin });
+      const result = await listActivity({ from, to, limit: 1000, admin, marketId });
       rows = result.rows.map((row) => ({
         id: row.id,
         action: row.action,

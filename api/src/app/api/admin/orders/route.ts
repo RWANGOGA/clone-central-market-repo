@@ -1,3 +1,4 @@
+import { sweepSoon } from '@/lib/orderSweep';
 import { and, asc, count, desc, eq, gte, inArray, like, lte, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '@/db';
@@ -48,6 +49,8 @@ function normaliseDate(value: string): string | null {
 }
 
 export async function GET(request: Request) {
+  // Release stock held by abandoned checkouts; throttled, never awaited.
+  sweepSoon();
   const admin = await requireAdmin(request);
   if (!admin) return error('Not signed in', 401);
 
@@ -120,7 +123,7 @@ export async function GET(request: Request) {
             units: sql<number>`sum(${orderItems.quantity})`,
           })
           .from(orderItems)
-          .where(and(...rows.map((row) => eq(orderItems.orderId, row.id))))
+          .where(inArray(orderItems.orderId, orderIds))
           .groupBy(orderItems.orderId)
       : Promise.resolve([]),
     // Money for the whole page in two queries, so each row can show whether
@@ -187,8 +190,9 @@ export async function GET(request: Request) {
       district: row.district,
       total: row.total,
       currency: row.currency,
-      itemCount: byOrder.get(row.id)?.lines ?? 0,
-      unitCount: byOrder.get(row.id)?.units ?? 0,
+      // Postgres returns count()/sum() as strings; the client does arithmetic.
+      itemCount: Number(byOrder.get(row.id)?.lines ?? 0),
+      unitCount: Number(byOrder.get(row.id)?.units ?? 0),
       marketId: row.marketId,
       delivererId: row.delivererId,
       deliverer: row.delivererId ? (workerNames.get(row.delivererId) ?? null) : null,

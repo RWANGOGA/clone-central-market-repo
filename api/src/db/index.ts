@@ -1,5 +1,15 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { Pool } from 'pg';
+import { Pool, types } from 'pg';
+
+/**
+ * count(*) is BIGINT and sum(integer) is BIGINT/NUMERIC, which node-postgres
+ * returns as strings to avoid precision loss. Every aggregate here is a count or
+ * a UGX amount far below 2^53, and the code types them `sql<number>`, so a
+ * string arriving silently breaks arithmetic ("2" + 1 === "21") and strict
+ * comparisons in the console. Parse them as numbers once, at the driver.
+ */
+types.setTypeParser(20, (value) => Number(value)); // int8
+types.setTypeParser(1700, (value) => Number(value)); // numeric
 import * as schema from './schema';
 import { env } from '@/lib/env';
 

@@ -1,6 +1,7 @@
 import { and, asc, eq } from 'drizzle-orm';
 import { db } from '@/db';
 import {
+  marketWorkers,
   orderItems,
   orderStatusEvents,
   orders,
@@ -95,8 +96,20 @@ export async function orderDetail(order: Order) {
       .orderBy(asc(orderStatusEvents.createdAt), asc(orderStatusEvents.id)),
   ]);
 
+  // The deliverer's name, not just the id: once an order is closed the console
+  // only has this to say who carried it.
+  const carrier = order.delivererId
+    ? await db.query.marketWorkers.findFirst({
+        where: eq(marketWorkers.id, order.delivererId),
+        columns: { name: true },
+      })
+    : null;
+
+  // The guest tracking credential's hash never leaves the server, staff or not.
+  const { trackingTokenHash: _tracking, ...visible } = order;
   return {
-    ...order,
+    ...visible,
+    deliverer: carrier?.name ?? null,
     items,
     payments: orderPayments.map(adminPaymentDto),
     refunds: orderRefunds,

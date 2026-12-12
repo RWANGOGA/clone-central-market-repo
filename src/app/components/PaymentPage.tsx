@@ -5,6 +5,7 @@ import { formatUgx } from '../lib/currency';
 import { isValidUgandanPhone, normalizeUgandanPhone } from '../lib/uganda';
 import {
   createPaymentIntent,
+  fetchPaymentIntent,
   fetchPaymentMethods,
   settlePaymentIntent,
   type PaymentChannel,
@@ -14,6 +15,17 @@ import {
   type PaymentTotals,
 } from '../lib/paymentApi';
 import { PageTitle } from './shared/PageTitle';
+
+/** Provider ids are for the server; shoppers read the network's own name. */
+const PROVIDER_LABEL: Record<string, string> = {
+  mtn_momo: 'MTN MoMo',
+  airtel_money: 'Airtel Money',
+  utel_money: 'UTel Money',
+  interoperability: 'your bank or wallet',
+  cash: 'Cash on delivery',
+  cod: 'Cash on delivery',
+};
+const providerName = (id: string) => PROVIDER_LABEL[id] ?? id;
 import { fetchOrder, type TrackedOrder } from '../lib/customerApi';
 
 interface PaymentPageProps {
@@ -181,6 +193,31 @@ export default function PaymentPage({
     // processing and there is no approval prompt to show.
     setStage(channel === 'cod' ? 'done' : 'approval');
   };
+
+  // Without the development settlement token, money is confirmed by the
+  // provider or by the market's staff. The screen used to wait forever; it now
+  // checks the intent and moves on (or back) when that happens.
+  useEffect(() => {
+    if (stage !== 'approval' || !intent || settlementToken) return;
+    let stopped = false;
+    const check = async () => {
+      const result = await fetchPaymentIntent(intent.reference);
+      if (stopped || !result || !result.ok) return;
+      const latest = result.data.data;
+      if (latest.status === 'succeeded') {
+        setIntent((current) => (current ? { ...current, ...latest } : latest));
+        setStage('done');
+      } else if (latest.status === 'failed' || latest.status === 'cancelled') {
+        setError(latest.failureReason ?? 'The payment did not go through. Try again or choose another way to pay.');
+        setStage('details');
+      }
+    };
+    const timer = window.setInterval(check, 5000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [stage, intent, settlementToken]);
 
   const confirmPayment = async () => {
     if (!intent || busy) return;
@@ -459,8 +496,8 @@ export default function PaymentPage({
                   </button>
                 ) : (
                   <Notice tone="success">
-                    Waiting for {intent.provider} to confirm. This payment is settled by the
-                    provider, so the order moves on as soon as the confirmation arrives.
+                    Waiting for {providerName(intent.provider)} to confirm. This page updates by itself
+                    as soon as the money arrives.
                   </Notice>
                 )}
                 <button
@@ -479,10 +516,10 @@ export default function PaymentPage({
               <Notice tone="success">
                 {intent.channel === 'cod'
                   ? `${formatUgx(intent.amount)} is due on delivery. The market will confirm your order before packing.`
-                  : `${formatUgx(intent.amount)} received by ${intent.provider}.`}
+                  : `${formatUgx(intent.amount)} received by ${providerName(intent.provider)}.`}
               </Notice>
               <dl className="rounded-xl border border-neutral-200 p-4 space-y-1.5">
-                <Row label="Channel" value={intent.provider} />
+                <Row label="Paid with" value={providerName(intent.provider)} />
                 {orderReference && <Row label="Order" value={orderReference} />}
                 <Row label="Reference" value={intent.reference} />
                 {intent.channel === 'mobile_money' && phone && (

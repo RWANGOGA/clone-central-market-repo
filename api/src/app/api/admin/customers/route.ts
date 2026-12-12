@@ -73,7 +73,6 @@ export async function GET(request: Request) {
 
   // Live order context per customer, so the list is more than contact details.
   // A market only counts its own orders; the platform tier counts all of them.
-  // Lifetime value ignores cancelled orders — money never actually spent.
   const ids = rows.map((row) => row.id);
   const stats = ids.length
     ? await db
@@ -81,7 +80,13 @@ export async function GET(request: Request) {
           customerId: orders.customerId,
           orderCount: count(),
           lastOrderAt: sql<string>`max(${orders.createdAt})`,
-          lifetimeValue: sql<number>`coalesce(sum(case when ${orders.status} <> 'cancelled' then ${orders.total} else 0 end), 0)`,
+          // Money actually kept: payments received (online, or cash once the
+          // rider collected it) less refunds. Summing order totals counted
+          // unpaid and abandoned baskets as spending.
+          lifetimeValue: sql<number>`coalesce(sum(
+            (SELECT coalesce(sum(p.amount), 0) FROM payments p WHERE p.order_id = "orders"."id" AND p.status = 'succeeded')
+            - (SELECT coalesce(sum(r.amount), 0) FROM refunds r WHERE r.order_id = "orders"."id" AND r.status = 'recorded')
+          ), 0)`,
         })
         .from(orders)
         .where(

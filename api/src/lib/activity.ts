@@ -76,6 +76,8 @@ export async function listActivity(filters: {
   offset?: number;
   /** The caller, when the trail must be narrowed to one market. */
   admin?: AdminIdentity;
+  /** A market the platform tier chose to read; ignored below the platform. */
+  marketId?: number | null;
 }) {
   const limit = filters.limit ?? 50;
   const offset = filters.offset ?? 0;
@@ -92,6 +94,7 @@ export async function listActivity(filters: {
     const scope = marketScope(filters.admin, adminActivityLog.marketId);
     if (scope) where.push(scope);
   }
+  if (filters.marketId != null) where.push(sql`${adminActivityLog.marketId} = ${filters.marketId}`);
 
   const rows = await db
     .select({

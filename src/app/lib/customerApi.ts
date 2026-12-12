@@ -71,6 +71,7 @@ export interface CustomerOrder {
   }[];
   timeline: OrderTimelineEvent[];
   payments: OrderPaymentSummary[];
+  money?: TrackedOrder['money'];
 }
 
 export interface CustomerOrdersResult {
@@ -303,6 +304,26 @@ export interface TrackedOrder {
   items: TrackedOrderItem[];
   timeline: OrderTimelineEvent[];
   payments: OrderPaymentSummary[];
+  refunds?: {
+    reference: string;
+    amount: number;
+    currency: string;
+    method: 'cash' | 'mobile_money' | 'wallet';
+    reason: string;
+    status: 'recorded' | 'cancelled';
+    createdAt: string;
+  }[];
+  money?: {
+    paid: number;
+    codDue: number;
+    refundable: number;
+    refunded: number;
+    net: number;
+    state: 'unpaid' | 'cod_due' | 'paid' | 'part_refunded' | 'refunded' | 'refund_due';
+    refundDue: boolean;
+    currency: string;
+    label: string;
+  };
 }
 
 /**
