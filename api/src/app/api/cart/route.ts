@@ -24,10 +24,14 @@ export async function POST(request: Request) {
     return error('Too many new baskets from this connection. Try again later.', 429);
   }
 
-  const owner = createSessionToken();
+  // Only account holders shop: a basket always names the customer it is for,
+  // so every order can be traced to a person.
   const customer = await getCurrentCustomer(request);
+  if (!customer) return error('Sign in to start a basket.', 401);
+
+  const owner = createSessionToken();
   const [cart] = await db.insert(carts).values({
-    customerId: customer?.id ?? null,
+    customerId: customer.id,
     ownerTokenHash: owner.tokenHash,
   }).returning();
 

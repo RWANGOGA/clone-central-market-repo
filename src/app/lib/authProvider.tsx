@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useCallback, useEffect, useRef, ty
 import { useNavigate } from 'react-router';
 import { registerAuthHandler } from './apiAuth';
 import { fetchCustomerSession, logoutCustomer } from './customerApi';
+import { clearIntent, takeReturnPath } from './signInGate';
 
 export interface CustomerSession {
   id: number;
@@ -51,7 +52,8 @@ interface AuthContextType {
   setPurchaseError: (message: string | null) => void;
   orderReference: string | null;
   setOrderReference: (reference: string | null) => void;
-  login: (customer: CustomerSession) => void;
+  /** Signs in and returns to where the shopper was asked to sign in, else `fallback`. */
+  login: (customer: CustomerSession, fallback?: string) => void;
   logout: () => void;
   /** False until the server has said whether this browser is signed in. */
   sessionChecked: boolean;
@@ -119,10 +121,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const login = useCallback((customer: CustomerSession) => {
+  const login = useCallback((customer: CustomerSession, fallback = '/profile') => {
     setCustomerSession(customer);
     setCustomerInfoState(infoFromSession(customer));
-    navigate('/profile');
+    navigate(takeReturnPath() ?? fallback);
   }, []);
 
   const logout = useCallback(() => {
@@ -130,6 +132,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // so the HttpOnly cookie stayed valid and a reload signed the customer
     // straight back in — on a shared phone, the next person was them.
     void logoutCustomer().catch(() => undefined);
+    clearIntent();
     setCustomerSession(null);
     setCustomerInfoState(EMPTY_INFO);
     setPurchaseError(null);

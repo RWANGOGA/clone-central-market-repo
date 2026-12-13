@@ -3,6 +3,9 @@ import { resolveCartId, addItem as apiAddItem, updateItem, fetchCart, startFresh
 import { toAppliedPromo, validatePromo, type AppliedPromo, type PromoResult } from './promoApi';
 import { fetchStock, applyStockDelta, type StockLevel } from './stockApi';
 import { useCatalogue, type CatalogueProduct } from './catalogue';
+import { useAuth } from './authProvider';
+import { useLocation, useNavigate } from 'react-router';
+import { rememberIntent, takePendingAdd } from './signInGate';
 
 // Imported, not written as "figma:asset/…" strings: the bundler only rewrites
 // imports, so the string form reached the browser as an unloadable URL.
@@ -257,6 +260,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [overlayQuantity, setOverlayQuantity] = useState(1);
 
   const { products, live: catalogueLive } = useCatalogue(FALLBACK_CATALOGUE);
+  // The basket belongs to a signed-in customer; the server refuses everyone else.
+  const { customerSession, sessionChecked } = useAuth();
+  const customerId = customerSession?.id ?? null;
+  const navigate = useNavigate();
+  const location = useLocation();
 
   const cartCount = cartItems.reduce((sum, item) => sum + item.quantity, 0);
 
@@ -294,9 +302,20 @@ export function CartProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Restore the cart on load so a refresh does not empty the basket.
+  // Restore the signed-in customer's cart, so a refresh does not empty the
+  // basket. Signed out there is no basket at all: it is cleared on sign-out
+  // and nothing is asked of the server.
   useEffect(() => {
     let cancelled = false;
+    if (!sessionChecked) return;
+    if (customerId === null) {
+      cartIdRef.current = null;
+      setCartId(null);
+      setCartItems([]);
+      setCartReady(true);
+      return;
+    }
+    setCartReady(false);
 
     (async () => {
       try {
@@ -326,7 +345,18 @@ export function CartProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [products]);
+  }, [products, customerId, sessionChecked]);
+
+  // Once signed in and the basket is restored, add what they tapped before
+  // being asked to sign in.
+  useEffect(() => {
+    if (!cartReady || customerId === null || !cartId) return;
+    const pending = takePendingAdd();
+    if (pending && products.some((p) => p.id === pending.productId)) {
+      addToCart(pending.productId, pending.quantity);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cartReady, customerId, cartId]);
 
   const toggleFavorite = (productId: number) => {
     const newFavorites = new Set(favorites);
@@ -346,6 +376,21 @@ export function CartProvider({ children }: { children: ReactNode }) {
   };
 
   const addToCart = (productId?: number, quantityToAdd = 1) => {
+    // Signed out: ask them to sign in, then bring them back and add this item.
+    // The server refuses an anonymous basket regardless; this is the polite
+    // version of that refusal.
+    if (customerId === null) {
+      const product = products.find((p) => p.id === productId);
+      if (productId) {
+        rememberIntent({
+          returnTo: `${location.pathname}${location.search}`,
+          add: { productId, quantity: quantityToAdd, name: product?.name },
+        });
+      }
+      navigate('/login');
+      return;
+    }
+
     let targetProduct: CatalogueProduct | undefined;
 
     if (productId) {

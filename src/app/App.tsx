@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate, useNavigate, useParams, useLoca
 import { MotionConfig } from 'framer-motion';
 import { CartProvider, useCart } from './lib/cartProvider';
 import { AuthProvider, useAuth, type CustomerInfo } from './lib/authProvider';
+import { rememberIntent } from './lib/signInGate';
 import { TopUpProvider, useTopUp, type TopUpContextType } from './lib/topUpProvider';
 import TopUpBar from './components/TopUpBar';
 import { createOrder } from './lib/customerApi';
@@ -123,13 +124,15 @@ export default function App() {
           cannot reach them. This honours the same user preference for the drawer
           and overlay motion. */}
       <MotionConfig reducedMotion="user">
-        <CartProvider>
-          <AuthProvider>
+        {/* Auth wraps the cart: the basket belongs to a signed-in customer, so
+            the cart has to know who that is. */}
+        <AuthProvider>
+          <CartProvider>
             <TopUpProvider>
               <AppShell />
             </TopUpProvider>
-          </AuthProvider>
-        </CartProvider>
+          </CartProvider>
+        </AuthProvider>
       </MotionConfig>
     </BrowserRouter>
   );
@@ -304,6 +307,11 @@ function AppShell() {
               <BasketPage
                 cartItems={cartItems}
                 cartReady={cartReady}
+                signedIn={!sessionChecked || !!customerSession}
+                onSignIn={() => {
+                  rememberIntent({ returnTo: '/basket' });
+                  navigate('/login');
+                }}
                 onBack={() => navigate('/')}
                 onMenuClick={openMenu}
                 onUpdateQuantity={updateCartItemQuantity}
@@ -320,7 +328,9 @@ function AppShell() {
             element={
               // Nothing to check out: the form used to render anyway and its
               // button only failed after the shopper had typed an address.
-              cartReady && cartCount === 0 && !placingOrder ? (
+              sessionChecked && !customerSession ? (
+                <Navigate to="/login" replace />
+              ) : cartReady && cartCount === 0 && !placingOrder ? (
                 <Navigate to="/basket" replace />
               ) : (
               <CheckoutPage
@@ -382,8 +392,7 @@ function AppShell() {
                   // The signup response already carries a session cookie, so the
                   // account is live — sending them to the login page next would
                   // ask for the password they just chose.
-                  login(customer);
-                  navigate('/');
+                  login(customer, '/');
                 }}
                 onNavigateToLogin={() => navigate('/login')}
               />

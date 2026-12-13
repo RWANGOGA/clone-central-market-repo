@@ -42,74 +42,76 @@ const newOrder = {
   createdAt: '2026-10-20 00:00:00',
 };
 
-describe('guest order ownership', () => {
-  it('creates guest order data without inserting or mutating a customer row', async () => {
-    insertCalls.length = 0;
-    requireCart.mockResolvedValue({ id: 12, status: 'active', ownerTokenHash: 'cart-owner-hash' });
-    getCurrentCustomer.mockResolvedValue(null);
-    loadCart.mockResolvedValue({
-      id: 12,
-      status: 'active',
-      subtotal: 12000,
-      items: [{ productId: 4, quantity: 2, name: 'Tomato', priceValue: 6000, lineTotal: 12000 }],
-    });
-    checkLocation.mockResolvedValue({
-      ok: true, region: 'Central', district: 'Wakiso', subCounty: null, parish: null, village: null,
-    });
-    allow.mockResolvedValue(true);
-    recordMovement.mockResolvedValue(undefined);
-    transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => {
-      let updateCalls = 0;
-      const tx = {
-        update: (_table: unknown) => ({
-          set: (values: { status?: string }) => ({
-            where: () => {
-              updateCalls += 1;
-              return values.status === 'checkout'
-                ? { returning: async () => [{ id: 12 }] }
-                : Promise.resolve(undefined);
-            },
-          }),
-        }),
-        select: () => ({
-          from: () => ({
-            innerJoin: () => ({
-              where: async () => [{ productId: 4, quantity: 2, priceValue: 6000, name: 'Tomato', active: true, marketId: 1 }],
-            }),
-          }),
-        }),
-        insert: (table: unknown) => ({
-          values: (values: unknown) => {
-            insertCalls.push({ table, values });
-            return { returning: async () => table === orders ? [newOrder] : undefined };
-          },
-        }),
-      };
-      return callback(tx);
-    });
+const signedIn = { id: 7, fullName: 'Amina Nabirye', phone: '0772123456', address: 'Market Lane', region: 'Central', district: 'Wakiso', subCounty: null, parish: null, village: null };
 
-    const response = await POST(new Request('http://localhost/api/orders', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', cookie: 'mk_cart=owned-token' },
-      body: JSON.stringify({
-        cartId: 12,
-        shipping: {
-          fullName: 'Guest Shopper',
-          phone: '0772123456',
-          address: 'Market Lane',
-          region: 'Central',
-          district: 'Wakiso',
+function happyTransaction() {
+  transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => {
+    const tx = {
+      update: () => ({
+        set: (values: { status?: string }) => ({
+          where: () =>
+            values.status === 'checkout' ? { returning: async () => [{ id: 12 }] } : Promise.resolve(undefined),
+        }),
+      }),
+      select: () => ({
+        from: () => ({
+          innerJoin: () => ({
+            where: async () => [{ productId: 4, quantity: 2, priceValue: 6000, name: 'Tomato', active: true, marketId: 1 }],
+          }),
+        }),
+      }),
+      insert: (table: unknown) => ({
+        values: (values: unknown) => {
+          insertCalls.push({ table, values });
+          return { returning: async () => (table === orders ? [{ ...newOrder, customerId: 7 }] : undefined) };
         },
       }),
-    }));
+    };
+    return callback(tx);
+  });
+}
+
+function orderRequest() {
+  return new Request('http://localhost/api/orders', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie: 'mk_cart=owned-token' },
+    body: JSON.stringify({
+      cartId: 12,
+      shipping: { fullName: 'Guest Shopper', phone: '0772123456', address: 'Market Lane', region: 'Central', district: 'Wakiso' },
+    }),
+  });
+}
+
+describe('orders require an account', () => {
+  it('refuses a visitor who is not signed in, even with a cart token and delivery details', async () => {
+    insertCalls.length = 0;
+    transaction.mockReset();
+    requireCart.mockReset();
+    getCurrentCustomer.mockResolvedValue(null);
+
+    const response = await POST(orderRequest());
+
+    expect(response.status).toBe(401);
+    expect(requireCart).not.toHaveBeenCalled();
+    expect(transaction).not.toHaveBeenCalled();
+    expect(insertCalls).toHaveLength(0);
+  });
+
+  it('writes the order against the signed-in customer, with no guest tracking cookie', async () => {
+    insertCalls.length = 0;
+    getCurrentCustomer.mockResolvedValue(signedIn);
+    requireCart.mockResolvedValue({ id: 12, status: 'active', ownerTokenHash: 'cart-owner-hash', customerId: 7 });
+    checkLocation.mockResolvedValue({ ok: true, region: 'Central', district: 'Wakiso', subCounty: null, parish: null, village: null });
+    allow.mockResolvedValue(true);
+    recordMovement.mockResolvedValue(undefined);
+    happyTransaction();
+
+    const response = await POST(orderRequest());
 
     expect(response.status).toBe(201);
-    expect(response.headers.get('set-cookie')).toContain('mk_order_tracking=');
+    expect(response.headers.get('set-cookie')).toBeNull();
     expect(insertCalls.some((call) => call.table === customers)).toBe(false);
-    expect(insertCalls.find((call) => call.table === orders)?.values).toMatchObject({
-      customerId: null,
-      trackingTokenHash: expect.any(String),
-    });
+    expect(insertCalls.find((call) => call.table === orders)?.values).toMatchObject({ customerId: 7, trackingTokenHash: null });
     expect(insertCalls.some((call) => call.table === orderItems)).toBe(true);
     expect(insertCalls.some((call) => call.table === orderStatusEvents)).toBe(true);
     expect(insertCalls.some((call) => call.table === carts)).toBe(false);

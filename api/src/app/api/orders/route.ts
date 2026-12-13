@@ -11,7 +11,6 @@ import { StockConflict } from '@/lib/stockErrors';
 import { createOrderSchema, type GuestShipping } from '@/lib/orderInput';
 import { getCurrentCustomer } from '@/lib/customerSession';
 import { requireCart } from '@/lib/cartOwnership';
-import { hashToken, trackingCookie } from '@/lib/customerAuth';
 import { allow } from '@/lib/rateLimit';
 import { getClientIp } from '@/lib/clientIp';
 import { priceCart } from '@/lib/pricing';
@@ -39,26 +38,28 @@ export async function POST(request: Request) {
   const { cartId, shipping: guestShipping } = parsed.data;
   const promoCode = parsed.data.promoCode ? normalizePromoCode(parsed.data.promoCode) : null;
   if (parsed.data.promoCode && !promoCode) return error('Enter a valid promo code.', 422);
+  // Orders come from account holders only, so the market knows who it is
+  // delivering to and every order sits in someone's history.
+  const customer = await getCurrentCustomer(request);
+  if (!customer) return error('Sign in to place an order.', 401);
+
   const cartOwner = await requireCart(request, cartId);
   if (!cartOwner) return error('Cart not found', 404);
 
-  const customer = await getCurrentCustomer(request);
-  if (!customer && !guestShipping) return error('Sign in or provide delivery details', 401);
-
-  // A saved address is often for someone else, so a signed-in customer may
-  // send a shipping block too; without one their profile address is used.
-  // Guests must always send one. Either way the chain is validated below.
+  // A saved address is often for someone else, so the customer may send a
+  // shipping block; without one their profile address is used. Either way the
+  // chain is validated below.
   const address = guestShipping
     ? normalizeGuestAddress(guestShipping)
     : {
-        fullName: customer!.fullName,
-        phone: customer!.phone,
-        address: customer!.address,
-        region: customer!.region,
-        district: customer!.district,
-        subCounty: customer!.subCounty,
-        parish: customer!.parish,
-        village: customer!.village,
+        fullName: customer.fullName,
+        phone: customer.phone,
+        address: customer.address,
+        region: customer.region,
+        district: customer.district,
+        subCounty: customer.subCounty,
+        parish: customer.parish,
+        village: customer.village,
       };
 
   const location = await checkLocation(address);
@@ -70,7 +71,6 @@ export async function POST(request: Request) {
   }
 
   const reference = makeReference();
-  const guestTracking = customer ? null : randomBytes(48).toString('base64url');
 
   let result: {
     order: typeof orders.$inferSelect;
@@ -132,7 +132,7 @@ export async function POST(request: Request) {
         }
         const evaluation = evaluatePromo(promo, subtotal);
         if ('reason' in evaluation) throw new PromoError(evaluation.reason);
-        await claimPromo(tx, promo, customer?.id ?? null, address.phone);
+        await claimPromo(tx, promo, customer.id, address.phone);
         discount = evaluation.discount;
         appliedPromo = promo.code;
       }
@@ -157,10 +157,10 @@ export async function POST(request: Request) {
 
       const [order] = await tx.insert(orders).values({
         reference,
-        customerId: customer?.id ?? null,
+        customerId: customer.id,
         cartId,
         marketId,
-        trackingTokenHash: guestTracking ? hashToken(guestTracking) : null,
+        trackingTokenHash: null,
         status: 'pending',
         updatedAt: nowText,
         subtotal,
@@ -189,7 +189,7 @@ export async function POST(request: Request) {
         fromStatus: null,
         toStatus: 'pending',
         note: 'Order placed',
-        changedByEmail: customer ? 'customer' : 'guest',
+        changedByEmail: 'customer',
       });
       await tx.update(carts).set({ status: 'converted', updatedAt: nowText })
         .where(and(eq(carts.id, cartId), eq(carts.status, 'checkout')));
@@ -279,10 +279,7 @@ export async function POST(request: Request) {
       total: result.total,
     },
     meta: { stockDrawnDown: result.stockDrawnDown },
-  }, {
-    status: 201,
-    ...(guestTracking ? { headers: { 'Set-Cookie': trackingCookie(guestTracking) } } : {}),
-  });
+  }, { status: 201 });
 }
 
 function normalizeGuestAddress(input: GuestShipping) {

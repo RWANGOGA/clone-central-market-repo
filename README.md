@@ -60,6 +60,18 @@ second, narrower account to compare against, the market boundary is invisible in
 the console. Those owners all share `ADMIN_PASSWORD`, which is why the flag is
 off by default and does not belong on a live database.
 
+## Accounts are required to shop
+
+Anyone can browse the catalogue, the map and the newsstand, but the basket and
+checkout need a signed-in customer account. The API enforces this, not just the
+screens: creating or reading a basket and placing an order answer `401` without
+a customer session, and every basket is bound to the account that owns it. So
+every order names a person, and staff see who is buying under **Customers**.
+
+Tapping "add" while signed out opens sign-in with a short note; after signing in
+(or creating an account) the shopper is returned to where they were with the
+item already in their basket.
+
 ## Deploying it
 
 The shop is a static bundle and the API is a server, so they host separately:

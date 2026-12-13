@@ -20,6 +20,9 @@ interface BasketPageProps {
   cartItems: CartItem[];
   /** False while the saved cart is still being restored on a cold load. */
   cartReady?: boolean;
+  /** Signed out there is no basket; the page asks them to sign in instead. */
+  signedIn?: boolean;
+  onSignIn?: () => void;
   onBack: () => void;
   onMenuClick: () => void;
   onUpdateQuantity: (productId: number, quantity: number) => void;
@@ -33,6 +36,8 @@ interface BasketPageProps {
 export default function BasketPage({ 
   cartItems, 
   cartReady = true,
+  signedIn = true,
+  onSignIn,
   onBack, 
   onMenuClick, 
   onUpdateQuantity,
@@ -58,7 +63,23 @@ export default function BasketPage({
         onMenuClick={onMenuClick}
       />
       
-      {isEmpty && !cartReady ? (
+      {!signedIn ? (
+        <div className="m-6 rounded-3xl bg-neutral-100">
+          <div className="flex flex-col gap-4 p-6">
+            <h2 className="font-serif text-display text-foreground">Sign in to shop</h2>
+            <p className="text-base text-muted-foreground">
+              Your basket is kept with your account, so the market knows who it is packing for and you can follow
+              every order.
+            </p>
+            <button onClick={onSignIn} className="w-full cursor-pointer rounded-full bg-brand px-6 py-2 text-lg text-white">
+              Sign in or create an account
+            </button>
+            <button onClick={onBack} className="text-[14px] text-brand">
+              Keep browsing
+            </button>
+          </div>
+        </div>
+      ) : isEmpty && !cartReady ? (
         <EmptyBasketLoading />
       ) : isEmpty ? (
         /* Empty State */

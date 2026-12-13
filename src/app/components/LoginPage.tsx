@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import StatusBar from './shared/StatusBar';
 import { apiUrl } from '../lib/apiBase';
+import { peekIntent } from '../lib/signInGate';
 import type { CustomerSession } from '../lib/authProvider';
 
 interface LoginPageProps {
@@ -15,6 +16,14 @@ export default function LoginPage({ onBack, onLogin, onNavigateToSignup }: Login
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // Why they are here: tapping "add" while signed out brings them to this page.
+  const [reason] = useState(() => {
+    const intent = peekIntent();
+    if (!intent) return null;
+    return intent.add
+      ? `Sign in to add ${intent.add.name ?? 'this item'} to your basket. You will come straight back to it. New here? Create an account below — it takes a minute.`
+      : 'Sign in to continue.';
+  });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,6 +80,11 @@ export default function LoginPage({ onBack, onLogin, onNavigateToSignup }: Login
               Sign in to your account to continue
             </p>
           </div>
+          {reason && (
+            <p role="status" className="rounded-xl border border-brand/20 bg-brand/5 px-4 py-3 text-[13px] leading-[19px] text-brand">
+              {reason}
+            </p>
+          )}
 
           {error && (
             <div
