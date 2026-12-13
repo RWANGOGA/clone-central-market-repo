@@ -236,6 +236,14 @@ on `customers` and `customer_addresses`; `county`, `sub_county`, `parish`,
 `village`, `place_id` on `orders`) plus two indexes on `orders`. `db:push`
 applies them with no prompt.
 
+**On Render's free plan the pre-deploy `db:push` does not run** (pre-deploy
+commands are a paid-plan feature), so new columns never reach Neon by
+themselves and the API fails with `column "…" does not exist`. Apply the
+schema yourself before or right after deploying: either `db:push` from your
+machine against the direct Neon URL, or paste the matching file from
+`api/drizzle/manual/` into the Neon SQL Editor. Those files are safe to run
+more than once.
+
 Session timeouts add one nullable column, `last_seen_at`, to `customer_sessions`
 and `admin_sessions`. Sessions created before it have no value, so they are
 judged from their sign-in time. Anyone signed in for more than 30 minutes at
