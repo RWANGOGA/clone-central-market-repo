@@ -90,7 +90,9 @@ export async function cancelOrder(
       .where(
         and(
           eq(payments.orderId, row.id),
-          inArray(payments.status, ['pending', 'awaiting_approval', 'processing']),
+          // 'cod' too: cash on delivery is money promised, never taken, so a
+          // cancelled order must stop showing it as owed to the rider.
+          inArray(payments.status, ['pending', 'awaiting_approval', 'processing', 'cod']),
         ),
       );
 

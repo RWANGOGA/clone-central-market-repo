@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate, useParams, useLocation } from 'react-router';
 import { MotionConfig } from 'framer-motion';
 import { CartProvider, useCart } from './lib/cartProvider';
@@ -63,12 +63,13 @@ function OrderConfirmationRoute({ onMenuClick }: { onMenuClick: () => void }) {
   const { reference } = useParams<{ reference: string }>();
   const navigate = useNavigate();
   const { cartCount } = useCart();
-  const { customerInfo } = useAuth();
+  const { customerInfo, customerSession } = useAuth();
 
   return (
     <OrderConfirmationPage
       cartCount={cartCount}
       customerInfo={customerInfo}
+      signedIn={!!customerSession}
       orderReference={reference ?? null}
       onShop={() => navigate('/')}
       onMenuClick={onMenuClick}
@@ -140,6 +141,12 @@ function AppShell() {
   const staffConsole = location.pathname.startsWith('/staff');
   const [isNavOpen, setIsNavOpen] = useState(false);
   const openMenu = () => setIsNavOpen(true);
+  const [placingOrder, setPlacingOrder] = useState(false);
+  // Reset once the shopper has left checkout, so a later visit with an empty
+  // basket is redirected as usual.
+  useEffect(() => {
+    if (location.pathname !== '/checkout') setPlacingOrder(false);
+  }, [location.pathname]);
 
   const {
     products,
@@ -168,6 +175,7 @@ function AppShell() {
   } = useCart();
   const {
     customerSession,
+    sessionChecked,
     customerInfo,
     login,
     logout,
@@ -200,9 +208,13 @@ function AppShell() {
   };
 
   const handleProceedToPayment = async (customerData: CustomerInfo) => {
+    // Placing the order empties the basket; without this flag the empty-basket
+    // guard on /checkout would bounce to /basket before payment opened.
+    setPlacingOrder(true);
     setCustomerInfo(customerData);
     setPurchaseError(null);
     if (!cartId || cartItems.length === 0) {
+      setPlacingOrder(false);
       setPurchaseError('Your basket could not be checked out. Please refresh and try again.');
       return;
     }
@@ -236,6 +248,7 @@ function AppShell() {
       finalizePurchase(cartId);
       navigate(`/pay/${order.reference}`);
     } catch (err) {
+      setPlacingOrder(false);
       const message = err instanceof Error ? err.message : 'We could not place your order. Please try again.';
       // A spent cart left over from an older session would otherwise retry
       // forever; rotate to a fresh basket and say so plainly instead of the
@@ -305,6 +318,11 @@ function AppShell() {
           <Route
             path="/checkout"
             element={
+              // Nothing to check out: the form used to render anyway and its
+              // button only failed after the shopper had typed an address.
+              cartReady && cartCount === 0 && !placingOrder ? (
+                <Navigate to="/basket" replace />
+              ) : (
               <CheckoutPage
                 cartCount={cartCount}
                 customerInfo={customerInfo}
@@ -314,6 +332,7 @@ function AppShell() {
                 onProceedToPayment={handleProceedToPayment}
                 errorMessage={purchaseError}
               />
+              )
             }
           />
           <Route path="/pay/:reference" element={<PaymentRoute onMenuClick={openMenu} topUp={topUp} />} />
@@ -321,6 +340,13 @@ function AppShell() {
           <Route
             path="/profile"
             element={
+              // A signed-out visitor goes to sign in instead of rendering an
+              // account page whose five requests all come back 401.
+              sessionChecked && !customerSession ? (
+                <Navigate to="/login" replace />
+              ) : !customerSession ? (
+                <div className="flex size-full items-center justify-center text-[14px] text-muted-foreground">Loading your account…</div>
+              ) : (
               <ProfilePage
                 customerInfo={customerInfo}
                 customerSession={customerSession}
@@ -334,6 +360,7 @@ function AppShell() {
                 onOpenOrder={(reference) => navigate(`/order/${encodeURIComponent(reference)}`)}
                 cartCount={cartCount}
               />
+              )
             }
           />
           <Route

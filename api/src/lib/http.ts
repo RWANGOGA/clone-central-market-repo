@@ -36,7 +36,9 @@ export function toProductDto(row: Product): ProductDto {
     farm: row.farm,
     location: row.location,
     priceValue: row.priceValue,
-    price: row.priceLabel,
+    // Derived, not read from the stored label: seeded rows carried labels
+    // like "USh 15,800 pint" that disagreed with the format used elsewhere.
+    price: row.unit === 'each' ? `USh ${row.priceValue.toLocaleString('en-US')} each` : `USh ${row.priceValue.toLocaleString('en-US')}/${row.unit}`,
     currency: row.currency,
     unit: row.unit,
     images: row.imageFiles.map((file) => `/api/assets/${file}`),

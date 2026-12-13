@@ -32,6 +32,12 @@ describe('summariseMoney', () => {
     expect(money.state).toBe('cod_due');
   });
 
+  it('does not ask for cash on delivery once the order is cancelled', () => {
+    const money = summariseMoney([payment('cod', 12880)], [], 'cancelled');
+    expect(money.codDue).toBe(0);
+    expect(money.state).toBe('unpaid');
+  });
+
   it('flags a cancelled order that still holds money as a refund due', () => {
     const money = summariseMoney([payment('succeeded', 25000)], [], 'cancelled');
     expect(money.refundDue).toBe(true);

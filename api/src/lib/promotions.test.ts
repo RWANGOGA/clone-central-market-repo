@@ -46,7 +46,7 @@ describe('promo codes', () => {
 
   it('explains how much more is needed below the minimum', () => {
     expect(evaluatePromo(promo({ minSubtotal: 30_000 }), 12_000)).toEqual({
-      reason: 'Add UGX 18,000 more to use this code.',
+      reason: 'Add USh 18,000 more to use this code.',
     });
   });
 

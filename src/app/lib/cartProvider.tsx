@@ -4,6 +4,18 @@ import { toAppliedPromo, validatePromo, type AppliedPromo, type PromoResult } fr
 import { fetchStock, applyStockDelta, type StockLevel } from './stockApi';
 import { useCatalogue, type CatalogueProduct } from './catalogue';
 
+// Imported, not written as "figma:asset/…" strings: the bundler only rewrites
+// imports, so the string form reached the browser as an unloadable URL.
+import img07e73d37 from '../../assets/07e73d3701b2c2cf9a8054b1b2606088545c1b53.png';
+import img1b41f753 from '../../assets/1b41f753535d961cfbba08b0eb03a1902c09f7f3.png';
+import img28818bcf from '../../assets/28818bcf637e7596ffec2602b44c1b407fe11cf9.png';
+import img345d9f75 from '../../assets/345d9f75120e49e4b6f691447bccd48abfb67431.png';
+import img365c8fc0 from '../../assets/365c8fc0f53d1bc2bad0988227099e87b4730cbc.png';
+import img39a095c5 from '../../assets/39a095c5219433210528f313f4db7ed09e8b6466.png';
+import img464f20b8 from '../../assets/464f20b81f02057b5cc69adbc19fb20af709c271.png';
+import imgc7319cef from '../../assets/c7319cef2b86a8f71b6765b77a10caccb7fc8b83.png';
+import imgd55ecea9 from '../../assets/d55ecea918fdfbe2d236a4386a73a981bf45f319.png';
+import imgf286a5e7 from '../../assets/f286a5e73a18e796afd61d7b68c51addff2c69b6.png';
 /**
  * The compiled-in catalogue. Used as the shop's fallback when the API cannot be
  * reached, and as the source an admin's additions are merged into. The live
@@ -19,8 +31,8 @@ export const FALLBACK_CATALOGUE: CatalogueProduct[] = [
     unit: 'each',
     farm: "Bukalasi Farm",
     images: [
-      "figma:asset/39a095c5219433210528f313f4db7ed09e8b6466.png",
-      "figma:asset/c7319cef2b86a8f71b6765b77a10caccb7fc8b83.png",
+      img39a095c5,
+      imgc7319cef,
     ],
     isFavorite: false,
     description: "Bold, aromatic garlic cloves with a rich, complex flavor. Perfect for roasting, sautéing, or adding depth to any dish.",
@@ -36,8 +48,8 @@ export const FALLBACK_CATALOGUE: CatalogueProduct[] = [
     unit: 'kg',
     farm: "Rwambari Farm",
     images: [
-      "figma:asset/1b41f753535d961cfbba08b0eb03a1902c09f7f3.png",
-      "figma:asset/c7319cef2b86a8f71b6765b77a10caccb7fc8b83.png",
+      img1b41f753,
+      imgc7319cef,
     ],
     isFavorite: false,
     description: "Crisp, sweet sugar snap peas with edible pods. Enjoy raw as a snack or lightly steamed to preserve their natural crunch.",
@@ -52,7 +64,7 @@ export const FALLBACK_CATALOGUE: CatalogueProduct[] = [
     stock: 27,
     unit: 'kg',
     farm: "Bungokho Farm",
-    images: ["figma:asset/07e73d3701b2c2cf9a8054b1b2606088545c1b53.png"],
+    images: [img07e73d37],
     isFavorite: false,
     description: "Fresh, organic ginger root with a warm, spicy kick. Essential for Asian cooking and natural wellness remedies.",
     location: "Grown in Mbale District by Bungokho Farm",
@@ -66,7 +78,7 @@ export const FALLBACK_CATALOGUE: CatalogueProduct[] = [
     stock: 91,
     unit: 'kg',
     farm: "Kyarakora Farm",
-    images: ["figma:asset/345d9f75120e49e4b6f691447bccd48abfb67431.png"],
+    images: [img345d9f75],
     isFavorite: false,
     description: "Mild, sweet onions perfect for caramelizing or eating raw. Low in sulfur with a delicate, pleasant flavor.",
     location: "Grown in Kabale District by Kyarakora Farm",
@@ -75,12 +87,12 @@ export const FALLBACK_CATALOGUE: CatalogueProduct[] = [
   {
     id: 5,
     name: "Raspberries",
-    price: "USh 15,800 pint",
+    price: "USh 15,800/pint",
     priceValue: 15800,
     stock: 45,
     unit: 'pint',
     farm: "Ngarama Farm",
-    images: ["figma:asset/28818bcf637e7596ffec2602b44c1b407fe11cf9.png"],
+    images: [img28818bcf],
     isFavorite: false,
     description: "Juicy, sweet-tart raspberries bursting with flavor. Rich in antioxidants and perfect for snacking or desserts.",
     location: "Grown in Mbarara District by Ngarama Farm",
@@ -94,7 +106,7 @@ export const FALLBACK_CATALOGUE: CatalogueProduct[] = [
     stock: 136,
     unit: 'kg',
     farm: "Rwekubo Farm",
-    images: ["figma:asset/d55ecea918fdfbe2d236a4386a73a981bf45f319.png"],
+    images: [imgd55ecea9],
     isFavorite: false,
     description: "Sweet, creamy bananas perfect for smoothies, baking, or eating fresh. A great source of potassium and natural energy.",
     location: "Grown in Isingiro District by Rwekubo Farm",
@@ -108,7 +120,7 @@ export const FALLBACK_CATALOGUE: CatalogueProduct[] = [
     stock: 90,
     unit: 'each',
     farm: "Najjera Farm",
-    images: ["figma:asset/464f20b81f02057b5cc69adbc19fb20af709c271.png"],
+    images: [img464f20b8],
     isFavorite: false,
     description: "Creamy, buttery avocados rich in healthy fats. Perfect for guacamole, toast, or adding to salads and smoothies.",
     location: "Grown in Wakiso District by Najjera Farm",
@@ -122,7 +134,7 @@ export const FALLBACK_CATALOGUE: CatalogueProduct[] = [
     stock: 75,
     unit: 'each',
     farm: "Kawolo Farm",
-    images: ["figma:asset/365c8fc0f53d1bc2bad0988227099e87b4730cbc.png"],
+    images: [img365c8fc0],
     isFavorite: false,
     description: "Nutrient-dense kale with a robust, earthy flavor. Excellent for salads, smoothies, or crispy kale chips.",
     location: "Grown in Mityana District by Kawolo Farm",
@@ -136,7 +148,7 @@ export const FALLBACK_CATALOGUE: CatalogueProduct[] = [
     stock: 110,
     unit: 'each',
     farm: "Nkolokoto Farm",
-    images: ["figma:asset/f286a5e73a18e796afd61d7b68c51addff2c69b6.png"],
+    images: [imgf286a5e7],
     isFavorite: false,
     description: "Crisp, peppery radishes with a fresh, clean bite. Great for salads, pickling, or as a crunchy snack.",
     location: "Grown in Mpigi District by Nkolokoto Farm",

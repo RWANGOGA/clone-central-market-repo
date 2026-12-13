@@ -72,6 +72,6 @@ export async function validatePromo(cartId: number, code: string): Promise<Promo
     }
     return { ok: true, data: payload.data };
   } catch {
-    return { ok: false, error: 'Could not reach the basket service. Check that the API is running.' };
+    return { ok: false, error: 'We could not check that code just now. Check your connection and try again.' };
   }
 }

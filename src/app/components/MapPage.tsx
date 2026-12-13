@@ -80,6 +80,12 @@ function Header({ cartCount, onBack, onMenuClick, onCartClick }: HeaderProps) {
     <div className="absolute bg-white h-[149px] left-0 right-0 top-0 z-[1100]">
       <div className="absolute border-[0px_0px_1px] border-neutral-200 border-solid inset-0 pointer-events-none shadow-[0px_0px_20px_0px_rgba(0,0,0,0.1)]" />
 
+      {/* The wordmark every other screen carries; this one had lost it, and
+          its menu and basket sat higher than on every other page. */}
+      <p className="absolute left-1/2 top-[67px] -translate-x-1/2 -translate-y-1/2 font-serif font-medium text-[24px] leading-none tracking-[-0.24px] text-brand whitespace-nowrap">
+        Mu Katale
+      </p>
+
       <div className="absolute left-6 right-6 top-[103px]">
         <div className="flex flex-row font-normal items-center justify-start w-full">
           <PageTitle>Coverage</PageTitle>
@@ -109,7 +115,7 @@ function Header({ cartCount, onBack, onMenuClick, onCartClick }: HeaderProps) {
       <button
         onClick={onMenuClick}
         aria-label="Open navigation menu"
-        className="absolute left-5 rounded-2xl size-8 top-[18px] flex items-center justify-center cursor-pointer"
+        className="absolute left-5 rounded-2xl size-8 top-[49px] flex items-center justify-center cursor-pointer"
       >
         <div className="h-1.5 w-[18px]">
           <svg className="block size-full" fill="none" viewBox="0 0 18 8">
@@ -123,7 +129,7 @@ function Header({ cartCount, onBack, onMenuClick, onCartClick }: HeaderProps) {
       <button
         onClick={onCartClick}
         aria-label="View basket"
-        className="absolute right-5 rounded-2xl size-8 top-[18px] cursor-pointer"
+        className="absolute right-5 rounded-2xl size-8 top-[49px] cursor-pointer"
       >
         <svg className="block size-full" fill="none" viewBox="0 0 32 32">
           <path d={svgPaths.p2003cd00} fill="var(--fill-0, black)" />

@@ -65,7 +65,7 @@ export function evaluatePromo(promo: PromoRule, subtotal: number, now = new Date
   }
   if (subtotal < promo.minSubtotal) {
     const shortfall = (promo.minSubtotal - subtotal).toLocaleString('en-UG');
-    return { reason: `Add UGX ${shortfall} more to use this code.` };
+    return { reason: `Add USh ${shortfall} more to use this code.` };
   }
 
   const applied = promoDiscountFor(promo, subtotal);

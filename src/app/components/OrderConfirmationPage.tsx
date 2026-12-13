@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import svgPaths from "../imports/svg-x4vilrsbuo";
 import DeliveryLocationMap from './DeliveryLocationMap';
-import { fetchOrder, type TrackedOrder } from '../lib/customerApi';
+import { cancelMyOrder, fetchOrder, type TrackedOrder } from '../lib/customerApi';
 import { formatUgx } from '../lib/currency';
 import { PageTitle } from './shared/PageTitle';
 import { formatStamp } from '../lib/time';
@@ -14,6 +14,8 @@ interface OrderConfirmationPageProps {
   onMenuClick: () => void;
   /** Present when the order is still waiting for payment. */
   onPay?: () => void;
+  /** Only an account holder can cancel; the API refuses guests. */
+  signedIn?: boolean;
 }
 
 interface CustomerInfo {
@@ -89,10 +91,29 @@ export default function OrderConfirmationPage({
   onShop,
   onMenuClick,
   onPay,
+  signedIn = false,
 }: OrderConfirmationPageProps) {
   const [order, setOrder] = useState<TrackedOrder | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+
+  const cancelOrder = async () => {
+    if (!orderReference) return;
+    setCancelling(true);
+    setCancelError(null);
+    try {
+      const result = await cancelMyOrder(orderReference);
+      setOrder(result.order);
+      setConfirmingCancel(false);
+    } catch (err) {
+      setCancelError(err instanceof Error ? err.message : 'The order could not be cancelled.');
+    } finally {
+      setCancelling(false);
+    }
+  };
 
   const load = useCallback(async (silent = false) => {
     if (!orderReference) {
@@ -180,8 +201,10 @@ export default function OrderConfirmationPage({
       ? { title: baseCopy.title, subtitle: `You paid ${formatUgx(money.refundable)}. The market owes it back to you and will refund it.` }
       : status === 'cancelled' && refunds.length > 0
         ? { title: baseCopy.title, subtitle: 'Your money has been refunded. Any reserved stock has been returned.' }
-        : status === 'pending' && settled
-          ? { title: 'Waiting for the market', subtitle: 'Payment is sorted. The market will check your basket and confirm it.' }
+        : status === 'pending' && settled && (money?.codDue ?? 0) > 0
+          ? { title: 'Waiting for the market', subtitle: `You will pay ${formatUgx(money!.codDue)} in cash when it arrives. The market will check your basket and confirm it.` }
+          : status === 'pending' && settled
+          ? { title: 'Waiting for the market', subtitle: 'Payment received. The market will check your basket and confirm it.' }
           : baseCopy;
   const waiting = status === 'pending';
   const itemCount = order?.items.reduce((sum, item) => (item.lineStatus === 'rejected' ? sum : sum + item.quantity), 0) ?? 0;
@@ -407,6 +430,51 @@ export default function OrderConfirmationPage({
                 </div>
               )}
 
+              {/* Changing your mind is allowed until the market starts packing. */}
+              {order && signedIn && order.cancel?.allowed && (
+                <div className="rounded-xl border border-neutral-200 p-4">
+                  {confirmingCancel ? (
+                    <div className="space-y-2">
+                      <p className="text-[13px] text-black">Cancel order {order.reference}?</p>
+                      <p className="text-[12px] leading-[17px] text-muted-foreground">
+                        {(order.money?.paid ?? 0) > 0
+                          ? `Your items go back on the shelf and the ${formatUgx(order.money!.paid)} you paid will be refunded.`
+                          : 'Your items go back on the shelf. Nothing has been charged.'}
+                      </p>
+                      {cancelError && <p className="text-[12px] text-red-700">{cancelError}</p>}
+                      <div className="flex gap-2 pt-1">
+                        <button
+                          onClick={() => setConfirmingCancel(false)}
+                          disabled={cancelling}
+                          className="flex-1 rounded-lg border border-neutral-300 py-2 text-[13px] text-black"
+                        >
+                          Keep order
+                        </button>
+                        <button
+                          onClick={() => void cancelOrder()}
+                          disabled={cancelling}
+                          className="flex-1 rounded-lg bg-red-600 py-2 text-[13px] font-medium text-white disabled:opacity-60"
+                        >
+                          {cancelling ? 'Cancelling…' : 'Yes, cancel'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="text-[12px] leading-[17px] text-muted-foreground">
+                        Changed your mind? You can cancel until the market starts packing.
+                      </p>
+                      <button
+                        onClick={() => setConfirmingCancel(true)}
+                        className="shrink-0 rounded-lg border border-red-200 px-3 py-1.5 text-[12px] font-medium text-red-700"
+                      >
+                        Cancel order
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Money: how it was paid, what is still owed, what came back. */}
               {order && money && (payments.length > 0 || refunds.length > 0) && (
                 <div className="border border-neutral-200 rounded-xl p-4 space-y-3">
@@ -523,7 +591,7 @@ export default function OrderConfirmationPage({
                               {formatWhen(event.at)}
                             </span>
                           </div>
-                          {event.note && (
+                          {event.note && event.note !== (STATUS_NAME[event.toStatus] ?? event.toStatus) && (
                             <p className="font-normal text-[12px] text-muted-foreground mt-0.5 leading-[17px]">
                               {event.note}
                             </p>

@@ -87,7 +87,7 @@ export default function CheckoutPage({ cartCount, customerInfo, signedIn = false
         if (controller.signal.aborted) return;
         if (!result) {
           setGeoError(
-            'Could not load the administrative areas. Start the API with npm run dev --prefix api, then reload.',
+            'Could not load the delivery areas. Check your connection, then reload the page.',
           );
           return;
         }

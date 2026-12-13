@@ -1,7 +1,7 @@
-import { createContext, useContext, useState, useCallback, useEffect, type ReactNode } from 'react';
+import { createContext, useContext, useState, useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { registerAuthHandler } from './apiAuth';
-import { fetchCustomerSession } from './customerApi';
+import { fetchCustomerSession, logoutCustomer } from './customerApi';
 
 export interface CustomerSession {
   id: number;
@@ -53,6 +53,8 @@ interface AuthContextType {
   setOrderReference: (reference: string | null) => void;
   login: (customer: CustomerSession) => void;
   logout: () => void;
+  /** False until the server has said whether this browser is signed in. */
+  sessionChecked: boolean;
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
@@ -72,6 +74,7 @@ function infoFromSession(customer: CustomerSession): CustomerInfo {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [customerSession, setCustomerSession] = useState<CustomerSession | null>(null);
+  const [sessionChecked, setSessionChecked] = useState(false);
   const [customerInfo, setCustomerInfoState] = useState<CustomerInfo>(EMPTY_INFO);
   const [purchaseError, setPurchaseError] = useState<string | null>(null);
   const [orderReference, setOrderReference] = useState<string | null>(null);
@@ -90,6 +93,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       })
       .catch(() => {
         // Offline or API not running: stay signed out, the shop still works.
+      })
+      .finally(() => {
+        if (!cancelled) setSessionChecked(true);
       });
 
     return () => {
@@ -97,14 +103,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Treat any API 401 as logged out: clear the session and return to the shop.
+  // A 401 means a signed-in customer's session has ended: clear it and ask
+  // them to sign in again. A guest who was never signed in is left where they
+  // are — sending them to the home page mid-checkout helped nobody.
+  const sessionRef = useRef<CustomerSession | null>(null);
+  sessionRef.current = customerSession;
   useEffect(() => {
     registerAuthHandler(() => {
+      if (!sessionRef.current) return;
       setCustomerSession(null);
       setCustomerInfoState(EMPTY_INFO);
       setPurchaseError(null);
       setOrderReference(null);
-      navigate('/');
+      navigate('/login');
     });
   }, []);
 
@@ -115,6 +126,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
+    // End the session on the server too. This used to clear only the screen,
+    // so the HttpOnly cookie stayed valid and a reload signed the customer
+    // straight back in — on a shared phone, the next person was them.
+    void logoutCustomer().catch(() => undefined);
     setCustomerSession(null);
     setCustomerInfoState(EMPTY_INFO);
     setPurchaseError(null);
@@ -123,6 +138,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value: AuthContextType = {
+    sessionChecked,
     customerSession,
     customerInfo,
     setCustomerInfo: setCustomerInfoState,

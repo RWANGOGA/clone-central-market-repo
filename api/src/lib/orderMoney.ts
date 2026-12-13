@@ -58,7 +58,8 @@ export function summariseMoney(
     if (payment.status === 'succeeded') {
       paid += payment.amount;
       currency = payment.currency;
-    } else if (payment.status === 'cod') {
+    } else if (payment.status === 'cod' && orderStatus !== 'cancelled') {
+      // Nobody collects cash for an order that will not be delivered.
       codDue += payment.amount;
       currency = payment.currency;
     }

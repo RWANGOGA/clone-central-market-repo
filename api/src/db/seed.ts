@@ -74,7 +74,7 @@ const SEED_PRODUCTS: NewProduct[] = [
     farm: 'Ngarama Farm',
     location: 'Grown in Mbarara District by Ngarama Farm',
     priceValue: 15800,
-    priceLabel: 'USh 15,800 pint',
+    priceLabel: 'USh 15,800/pint',
     unit: 'pint',
     imageFiles: ['28818bcf637e7596ffec2602b44c1b407fe11cf9.png'],
     dietary: ['VG', 'GF', 'DF'],

@@ -105,7 +105,7 @@ export default function PaymentPage({
   useEffect(() => {
     fetchPaymentMethods().then((result) => {
       if (!result) {
-        setMethodsError('Payment service unavailable. Start the API with npm run dev --prefix api.');
+        setMethodsError('Payment options could not load. Check your connection and try again in a moment.');
         return;
       }
       setMethods(result);
@@ -175,7 +175,7 @@ export default function PaymentPage({
     setBusy(false);
 
     if (!result) {
-      setError('Could not reach the payment service. Check that the API is running.');
+      setError('We could not reach the payment service. Check your connection and try again.');
       return;
     }
     if (!result.ok) {
@@ -277,7 +277,13 @@ export default function PaymentPage({
 
       <div className="absolute left-6 top-[258px] text-[16px] text-black font-normal translate-y-[-50%]">
         <p className="leading-[1.5] whitespace-pre">
-          {stage === 'details' ? 'Choose how you want to pay' : stage === 'approval' ? 'Approve the payment' : 'Payment received'}
+          {stage === 'details'
+            ? 'Choose how you want to pay'
+            : stage === 'approval'
+              ? 'Approve the payment'
+              : intent?.channel === 'cod'
+                ? 'Order placed'
+                : 'Payment received'}
         </p>
       </div>
 
@@ -519,7 +525,7 @@ export default function PaymentPage({
                   : `${formatUgx(intent.amount)} received by ${providerName(intent.provider)}.`}
               </Notice>
               <dl className="rounded-xl border border-neutral-200 p-4 space-y-1.5">
-                <Row label="Paid with" value={providerName(intent.provider)} />
+                <Row label={intent.channel === 'cod' ? 'Paying by' : 'Paid with'} value={providerName(intent.provider)} />
                 {orderReference && <Row label="Order" value={orderReference} />}
                 <Row label="Reference" value={intent.reference} />
                 {intent.channel === 'mobile_money' && phone && (
@@ -704,32 +710,25 @@ function Header({
   );
 }
 
+/**
+ * Checkout is step 1 (shipping), this screen is step 2, the order page step 3.
+ * It used to number this screen "1" beside a filled "2", so the shopper could
+ * not tell where they were.
+ */
 function ProgressIndicators() {
+  const dot = 'absolute size-8 top-[174px] rounded-full flex items-center justify-center text-[14px] leading-none text-white';
   return (
     <>
-      <div className="absolute left-6 top-[174px] size-8">
-        <svg className="block size-full" fill="none" viewBox="0 0 32 32">
-          <circle cx="16" cy="16" fill="var(--fill-0, var(--brand))" r="16" />
-        </svg>
-        <div className="absolute inset-0 flex items-center justify-center">
-          <span className="font-normal text-white text-[16px] leading-none">1</span>
-        </div>
+      <div className={`${dot} left-6 bg-brand text-[16px]`} aria-hidden="true">
+        2
       </div>
-      <div className="absolute size-8 top-[174px]" style={{ left: 'calc(50% + 93.5px)' }}>
-        <svg fill="none" viewBox="0 0 32 32" className="block size-full">
-          <circle cx="16" cy="16" fill="var(--fill-0, var(--brand))" r="16" />
+      <div className={`${dot} bg-brand`} style={{ left: 'calc(50% + 93.5px)' }} title="Shipping done" aria-label="Step 1, shipping, done">
+        <svg className="size-4" fill="none" viewBox="0 0 24 24" stroke="white" strokeWidth="2.5" aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
         </svg>
-        <div className="absolute inset-0 flex items-center justify-center">
-          <span className="font-normal text-white text-[16px] leading-none">2</span>
-        </div>
       </div>
-      <div className="absolute size-8 top-[174px]" style={{ left: 'calc(50% + 131.5px)' }}>
-        <svg fill="none" viewBox="0 0 32 32" className="block size-full">
-          <circle cx="16" cy="16" fill="var(--fill-0, #757575)" r="16" />
-        </svg>
-        <div className="absolute inset-0 flex items-center justify-center">
-          <span className="font-normal text-white text-[16px] leading-none">3</span>
-        </div>
+      <div className={`${dot} bg-[#757575]`} style={{ left: 'calc(50% + 131.5px)' }} aria-label="Step 3, confirmation">
+        3
       </div>
     </>
   );

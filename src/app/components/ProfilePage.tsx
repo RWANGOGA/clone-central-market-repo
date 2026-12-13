@@ -1,9 +1,11 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { formatStamp } from '../lib/time';
+import GeoCascade, { EMPTY_SELECTION } from './GeoCascade';
+import { fetchHierarchy, type GeoNode } from '../lib/geoApi';
 import StatusBar from './shared/StatusBar';
 import svgPaths from "../imports/svg-s5y93igtx2";
 import { formatUgx } from "../lib/currency";
-import { fetchCustomerProfile, updateCustomerProfile, fetchCustomerOrders, fetchCustomerPreferences, updateCustomerPreferences, fetchCustomerNotifications, markCustomerNotificationsRead, fetchCustomerAddresses, createCustomerAddress, updateCustomerAddress, deleteCustomerAddress, type CustomerProfile, type CustomerOrder, type CustomerNotification, type CustomerAddress, type CustomerPreferenceFlags } from '../lib/customerApi';
+import { changeCustomerPassword, fetchCustomerProfile, updateCustomerProfile, fetchCustomerOrders, fetchCustomerPreferences, updateCustomerPreferences, fetchCustomerNotifications, markCustomerNotificationsRead, fetchCustomerAddresses, createCustomerAddress, updateCustomerAddress, deleteCustomerAddress, type CustomerProfile, type CustomerOrder, type CustomerNotification, type CustomerAddress, type CustomerPreferenceFlags } from '../lib/customerApi';
 import type { ReorderOutcome } from '../lib/cartProvider';
 import { PageTitle } from './shared/PageTitle';
 
@@ -135,6 +137,15 @@ export default function ProfilePage({
   const [addresses, setAddresses] = useState<CustomerAddress[]>([]);
   const [addressEditor, setAddressEditor] = useState<{ id: number | null; draft: AddressDraft } | null>(null);
   const [addressError, setAddressError] = useState<string | null>(null);
+  const [hierarchy, setHierarchy] = useState<GeoNode[] | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchHierarchy(controller.signal)
+      .then((result) => setHierarchy(result?.regions ?? null))
+      .catch(() => setHierarchy(null));
+    return () => controller.abort();
+  }, []);
   const [addressSaving, setAddressSaving] = useState(false);
   const [reorderingReference, setReorderingReference] = useState<string | null>(null);
   const [reorderFeedback, setReorderFeedback] = useState<{ tone: 'ok' | 'warn' | 'error'; lines: string[] } | null>(null);
@@ -243,7 +254,7 @@ export default function ProfilePage({
   const displayPlace = [profile?.district || customerInfo.district, profile?.region || customerInfo.region].filter(Boolean).join(', ');
   const displayPlaceOrDefault = displayPlace || 'Kampala, Central Region';
 
-  const memberSince = profile?.createdAt ? formatStamp(profile.createdAt, { month: 'long', year: 'numeric' }) : '2024';
+  const memberSince = profile?.createdAt ? formatStamp(profile.createdAt, { month: 'long', year: 'numeric' }) : '';
 
   const totalOrders = orders.length;
   // What actually left the customer's pocket: payments received less refunds.
@@ -302,7 +313,8 @@ export default function ProfilePage({
         village: editedInfo.village.trim(),
         address: editedInfo.address.trim(),
       });
-      setProfile(saved);
+      // The update response has no createdAt; keep the one already loaded.
+      setProfile((previous) => ({ ...saved, createdAt: saved.createdAt ?? previous?.createdAt }));
       setConfirmPassword('');
       onUpdateCustomerInfo({
         fullName: saved.fullName,
@@ -346,7 +358,7 @@ export default function ProfilePage({
       if (!outcome) {
         setReorderFeedback({
           tone: 'error',
-          lines: ['The basket service is not reachable. Start the API and try again.'],
+          lines: ['We could not reach the shop just now. Check your connection and try again.'],
         });
         return;
       }
@@ -664,7 +676,7 @@ export default function ProfilePage({
                 {displayName}
               </h2>
               <p className="font-normal text-[12px] text-muted-foreground truncate">
-                Member since {memberSince} • Farm Patron
+                {memberSince ? `Member since ${memberSince}` : "Member"}
               </p>
             </div>
           </div>
@@ -976,30 +988,19 @@ export default function ProfilePage({
                       </p>
                     </div>
                   )}
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label htmlFor="pf-region" className="text-[12px] text-muted-foreground block mb-1">Region</label>
-                      <input
-                        id="pf-region"
-                        type="text"
-                        value={editedInfo.region}
-                        onChange={(e) => setEditedInfo({ ...editedInfo, region: e.target.value })}
-                        placeholder="Central Region"
-                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-[14px]"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="pf-district" className="text-[12px] text-muted-foreground block mb-1">District / town</label>
-                      <input
-                        id="pf-district"
-                        type="text"
-                        value={editedInfo.district}
-                        onChange={(e) => setEditedInfo({ ...editedInfo, district: e.target.value })}
-                        placeholder="Kampala"
-                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-[14px]"
-                      />
-                    </div>
-                  </div>
+                  {/* The same picker as checkout: free text let people save a
+                      district name the server then refused. */}
+                  <GeoCascade
+                    hierarchy={hierarchy}
+                    value={{
+                      region: editedInfo.region,
+                      district: editedInfo.district,
+                      subCounty: editedInfo.subCounty,
+                      parish: editedInfo.parish,
+                      village: editedInfo.village,
+                    }}
+                    onChange={(next) => setEditedInfo({ ...editedInfo, ...next })}
+                  />
                 </div>
               ) : (
                 <div className="space-y-1 font-normal text-[14px] text-black leading-[22px]">
@@ -1011,6 +1012,8 @@ export default function ProfilePage({
                 </div>
               )}
             </div>
+
+            <PasswordCard onChanged={onLogout} />
 
             {/* Saved addresses */}
             <div className="border border-neutral-200 rounded-xl p-4 bg-white space-y-3">
@@ -1115,30 +1118,14 @@ export default function ProfilePage({
                       className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-[14px]"
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label htmlFor="addr-region" className="text-[12px] text-muted-foreground block mb-1">Region</label>
-                      <input
-                        id="addr-region"
-                        type="text"
-                        value={addressEditor.draft.region}
-                        onChange={(e) => updateAddressDraft('region', e.target.value)}
-                        placeholder="Central Region"
-                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-[14px]"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="addr-district" className="text-[12px] text-muted-foreground block mb-1">District / town</label>
-                      <input
-                        id="addr-district"
-                        type="text"
-                        value={addressEditor.draft.district}
-                        onChange={(e) => updateAddressDraft('district', e.target.value)}
-                        placeholder="Kampala"
-                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-[14px]"
-                      />
-                    </div>
-                  </div>
+                  <GeoCascade
+                    hierarchy={hierarchy}
+                    value={{ ...EMPTY_SELECTION, region: addressEditor.draft.region, district: addressEditor.draft.district }}
+                    onChange={(next) => {
+                      updateAddressDraft('region', next.region);
+                      updateAddressDraft('district', next.district);
+                    }}
+                  />
                   <div>
                     <label htmlFor="addr-address" className="text-[12px] text-muted-foreground block mb-1">Delivery address and landmark</label>
                     <input
@@ -1220,13 +1207,102 @@ export default function ProfilePage({
           <div className="border border-brand/20 bg-brand/5 rounded-xl p-4 space-y-1">
             <span className="text-[11px] font-bold uppercase tracking-wider text-brand">Your Impact</span>
             <p className="font-serif font-normal text-[16px] text-black">
-              {formatUgx(totalSpent)} of regional organic produce purchased
+              {formatUgx(totalSpent)} spent with local farms
             </p>
             <p className="font-normal text-[12px] text-muted-foreground"> {orders.length} order{orders.length !== 1 ? 's' : ''} placed • {activeOrders.length} active
             </p>
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Change password. The API existed but the account page offered no way to use
+ * it. A change ends every session, this one included, so success signs out.
+ */
+function PasswordCard({ onChanged }: { onChanged: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+
+  const submit = async () => {
+    if (next.length < 8) {
+      setMessage({ tone: 'error', text: 'Use at least 8 characters.' });
+      return;
+    }
+    setBusy(true);
+    setMessage(null);
+    try {
+      await changeCustomerPassword(current, next);
+      setMessage({ tone: 'ok', text: 'Password changed. Sign in again with the new one.' });
+      window.setTimeout(onChanged, 1600);
+    } catch (err) {
+      setMessage({ tone: 'error', text: err instanceof Error ? err.message : 'The password was not changed.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="border border-neutral-200 rounded-xl p-4 bg-white space-y-3">
+      <div className="flex items-center justify-between">
+        <h4 className="font-medium text-[15px] text-black">Password</h4>
+        {!open && (
+          <button onClick={() => setOpen(true)} className="text-[13px] font-medium text-brand hover:underline">
+            Change
+          </button>
+        )}
+      </div>
+      {open && (
+        <div className="space-y-2">
+          <input
+            type="password"
+            autoComplete="current-password"
+            value={current}
+            onChange={(e) => setCurrent(e.target.value)}
+            placeholder="Current password"
+            aria-label="Current password"
+            className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-[14px]"
+          />
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={next}
+            onChange={(e) => setNext(e.target.value)}
+            placeholder="New password (at least 8 characters)"
+            aria-label="New password"
+            className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-[14px]"
+          />
+          {message && (
+            <p className={`text-[12px] ${message.tone === 'ok' ? 'text-brand' : 'text-red-600'}`}>{message.text}</p>
+          )}
+          <div className="flex gap-2">
+            <button
+              onClick={() => {
+                setOpen(false);
+                setCurrent('');
+                setNext('');
+                setMessage(null);
+              }}
+              disabled={busy}
+              className="flex-1 rounded-lg border border-neutral-300 py-2 text-[13px] text-black"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={() => void submit()}
+              disabled={busy || !current || !next}
+              className="flex-1 rounded-lg bg-brand py-2 text-[13px] font-medium text-white disabled:opacity-50"
+            >
+              {busy ? 'Saving…' : 'Change password'}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

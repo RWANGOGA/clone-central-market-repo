@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import GeoCascade, { EMPTY_SELECTION } from './GeoCascade';
+import { fetchHierarchy, type GeoNode } from '../lib/geoApi';
 import StatusBar from './shared/StatusBar';
 import { isValidUgandanPhone, normalizeUgandanPhone } from '../lib/uganda';
 import { apiUrl } from '../lib/apiBase';
@@ -21,6 +23,15 @@ export default function SignupPage({ onBack, onSignup, onNavigateToLogin }: Sign
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [region, setRegion] = useState('');
   const [district, setDistrict] = useState('');
+  const [hierarchy, setHierarchy] = useState<GeoNode[] | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchHierarchy(controller.signal)
+      .then((result) => setHierarchy(result?.regions ?? null))
+      .catch(() => setHierarchy(null));
+    return () => controller.abort();
+  }, []);
   const [address, setAddress] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -262,39 +273,17 @@ export default function SignupPage({ onBack, onSignup, onNavigateToLogin }: Sign
               )}
             </div>
 
-            <div>
-              <label htmlFor="signup-region" className="text-[12px] text-muted-foreground block mb-1 font-normal">
-                Region
-              </label>
-              <select
-                id="signup-region"
-                value={region}
-                onChange={(e) => setRegion(e.target.value)}
-                className="w-full px-4 py-3 border border-neutral-200 rounded-xl text-[15px] bg-white"
-                required
-              >
-                <option value="">Select region</option>
-                <option value="Central Region">Central Region</option>
-                <option value="Eastern Region">Eastern Region</option>
-                <option value="Northern Region">Northern Region</option>
-                <option value="Western Region">Western Region</option>
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="signup-district" className="text-[12px] text-muted-foreground block mb-1 font-normal">
-                District / Town
-              </label>
-              <input
-                id="signup-district"
-                type="text"
-                value={district}
-                onChange={(e) => setDistrict(e.target.value)}
-                placeholder="e.g. Kampala"
-                className="w-full px-4 py-3 border border-neutral-200 rounded-xl text-[15px]"
-                required
-              />
-            </div>
+            {/* The same picker as checkout. A free-text district let people type
+                "Kampala City" or "Mukono Town", which the server refused with
+                a list of every district in the region. */}
+            <GeoCascade
+              hierarchy={hierarchy}
+              value={{ ...EMPTY_SELECTION, region, district }}
+              onChange={(next) => {
+                setRegion(next.region);
+                setDistrict(next.district);
+              }}
+            />
 
             <div>
               <label htmlFor="signup-address" className="text-[12px] text-muted-foreground block mb-1 font-normal">

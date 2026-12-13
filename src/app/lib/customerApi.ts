@@ -196,6 +196,14 @@ export async function loginCustomer(phone: string, password: string): Promise<Cu
   return data.data;
 }
 
+/** Change the password. Every session ends, so the customer signs in again. */
+export async function changeCustomerPassword(currentPassword: string, newPassword: string): Promise<void> {
+  await request('/customers/password', {
+    method: 'PATCH',
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+}
+
 export async function logoutCustomer(): Promise<void> {
   await request('/customers/session', { method: 'POST' });
 }
@@ -313,6 +321,7 @@ export interface TrackedOrder {
     status: 'recorded' | 'cancelled';
     createdAt: string;
   }[];
+  cancel?: { allowed: boolean; reason: string | null };
   money?: {
     paid: number;
     codDue: number;
@@ -333,6 +342,21 @@ export interface TrackedOrder {
 export async function fetchOrder(reference: string): Promise<TrackedOrder> {
   const body = await request<{ data: TrackedOrder }>(`/orders/${encodeURIComponent(reference)}`);
   return body.data;
+}
+
+/**
+ * Cancel one of your own orders before the market starts packing it. Stock
+ * goes back on the shelf; money already paid is flagged for a refund.
+ */
+export async function cancelMyOrder(
+  reference: string,
+  reason?: string,
+): Promise<{ order: TrackedOrder; refundPending: boolean; refundPendingAmount: number }> {
+  const body = await request<{ data: TrackedOrder; meta: { refundPending: boolean; refundPendingAmount: number } }>(
+    `/orders/${encodeURIComponent(reference)}/cancel`,
+    { method: 'POST', body: JSON.stringify(reason ? { reason } : {}) },
+  );
+  return { order: body.data, refundPending: body.meta.refundPending, refundPendingAmount: body.meta.refundPendingAmount };
 }
 
 export interface TopUpTotals {

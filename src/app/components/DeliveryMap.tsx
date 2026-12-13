@@ -70,11 +70,11 @@ export default function DeliveryMap({
         if (result) setHierarchy(result);
         else
           setLoadError(
-            'Could not reach the geography service. Start the API with npm run dev --prefix api.',
+            'The map could not load. Check your connection and try again.',
           );
       })
       .catch(() =>
-        setLoadError('Could not reach the geography service. Start the API with npm run dev --prefix api.'),
+        setLoadError('The map could not load. Check your connection and try again.'),
       );
 
     return () => controller.abort();

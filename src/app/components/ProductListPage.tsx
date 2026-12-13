@@ -71,6 +71,25 @@ export default function ProductListPage({
   addableMarketId,
   topUpBar,
 }: ProductListPageProps) {
+  // The search box and the sort chips held their state but nothing applied
+  // either to the list, so typing "banana" still showed every product.
+  const needle = searchTerm.trim().toLowerCase();
+  const visible = products
+    .filter(
+      (product) =>
+        !needle ||
+        product.name.toLowerCase().includes(needle) ||
+        product.farm.toLowerCase().includes(needle) ||
+        (product.description ?? '').toLowerCase().includes(needle),
+    )
+    .sort((a, b) =>
+      sortOption === 'a-z'
+        ? a.name.localeCompare(b.name)
+        : sortOption === 'price'
+          ? a.priceValue - b.priceValue
+          : 0,
+    );
+
   return (
     <div className="flex h-full flex-col bg-white">
       {/* Status Bar */}
@@ -91,7 +110,9 @@ export default function ProductListPage({
       
       {/* Content */}
       <Content 
-        products={products}
+        products={visible}
+        searchTerm={searchTerm}
+        onClearSearch={() => onSearchChange('')}
         favorites={favorites}
         onToggleFavorite={onToggleFavorite}
         onAddToCart={onAddToCart}
@@ -186,6 +207,8 @@ function Header({ cartCount, searchTerm, onSearchChange, sortOption, onSortChang
 
 interface ContentProps {
   products: Product[];
+  searchTerm: string;
+  onClearSearch: () => void;
   favorites: Set<number>;
   onToggleFavorite: (productId: number) => void;
   onAddToCart: (productId: number) => void;
@@ -195,10 +218,25 @@ interface ContentProps {
   addableMarketId?: number | null;
 }
 
-function Content({ products, favorites, onToggleFavorite, onAddToCart, onProductClick, stockLevels, stockLive, addableMarketId }: ContentProps) {
+function Content({ products, searchTerm, onClearSearch, favorites, onToggleFavorite, onAddToCart, onProductClick, stockLevels, stockLive, addableMarketId }: ContentProps) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="box-border content-stretch flex flex-col gap-4 items-start justify-start relative w-full px-6 py-3">
+        {products.length === 0 && (
+          <div className="w-full rounded-xl bg-neutral-50 px-5 py-8 text-center">
+            <p className="font-serif text-[20px] text-black">
+              {searchTerm.trim() ? `Nothing matches “${searchTerm.trim()}”` : 'Nothing on the shelf right now'}
+            </p>
+            <p className="mt-1 text-[13px] text-muted-foreground">
+              {searchTerm.trim() ? 'Try another name, or a farm.' : 'Check back soon. The market restocks every morning.'}
+            </p>
+            {searchTerm.trim() && (
+              <button onClick={onClearSearch} className="mt-4 rounded-lg border border-brand/30 px-4 py-2 text-[13px] font-medium text-brand">
+                Show everything
+              </button>
+            )}
+          </div>
+        )}
         {products.map((product) => (
           <ProductCard
             key={product.id}
