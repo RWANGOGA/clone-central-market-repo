@@ -11,9 +11,11 @@ export interface CustomerSession {
   email?: string;
   region: string;
   district?: string;
+  county?: string;
   subCounty?: string;
   parish?: string;
   village?: string;
+  placeId?: string;
   address: string;
 }
 
@@ -22,9 +24,11 @@ export interface CustomerInfo {
   phone: string;
   region: string;
   district: string;
+  county: string;
   subCounty: string;
   parish: string;
   village: string;
+  placeId: string;
   address: string;
   /** Optional pin from "use my current location". Routed on region/district, not this. */
   lat?: number;
@@ -38,9 +42,11 @@ const EMPTY_INFO: CustomerInfo = {
   phone: '',
   region: '',
   district: '',
+  county: '',
   subCounty: '',
   parish: '',
   village: '',
+  placeId: '',
   address: '',
 };
 
@@ -67,9 +73,11 @@ function infoFromSession(customer: CustomerSession): CustomerInfo {
     phone: customer.phone,
     region: customer.region,
     district: customer.district || '',
+    county: customer.county || '',
     subCounty: customer.subCounty || '',
     parish: customer.parish || '',
     village: customer.village || '',
+    placeId: customer.placeId || '',
     address: customer.address,
   };
 }

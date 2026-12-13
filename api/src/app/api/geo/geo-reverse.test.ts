@@ -152,11 +152,13 @@ describe('reverseDistrict', () => {
 });
 
 describe('the real boundary file', () => {
-  it('parses into named district shapes', () => {
+  it('parses into district shapes keyed by gazetteer id', () => {
     const here = path.dirname(fileURLToPath(import.meta.url));
-    const file = path.resolve(here, '../../../../data/geo/districts.geojson');
+    const file = path.resolve(here, '../../../../data/geo/uganda/boundaries/districts.geojson');
     const shapes = parseDistrictFeatures(JSON.parse(fs.readFileSync(file, 'utf8')));
-    expect(shapes.length).toBeGreaterThan(0);
+    // Every one of Uganda's 136 districts has an outline.
+    expect(shapes.length).toBe(136);
+    expect(shapes.every((shape) => shape.district.startsWith('district:'))).toBe(true);
     // Every shape must carry a usable name and a finite box to prefilter on.
     for (const shape of shapes.slice(0, 20)) {
       expect(shape.district.length).toBeGreaterThan(0);

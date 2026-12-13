@@ -1,12 +1,11 @@
 /**
  * Point-in-polygon reverse geocoding, with no database and no network.
  *
- * The buyer asked to drop a pin at "my current location" instead of drilling a
- * region → district → sub-county cascade by hand. The honest precision available
- * here is the district: the repository's own geoBoundaries ADM2 layer is the only
- * geometry we hold, and it does not draw sub-county, parish or village outlines.
- * So a match is answered at district level and everything finer is left for the
- * cascade — the code never invents a sub-county it cannot see.
+ * The buyer drops a pin at "my current location" instead of drilling the
+ * cascade by hand. lib/geoOutlines.ts runs these tests against district, then
+ * sub-county, then parish outlines, so a pin is answered down to the parish.
+ * Villages have no published outlines, so the buyer still picks the village
+ * from that parish's list. Nothing finer than the outlines show is invented.
  *
  * Geometry is deliberately kept out of the route file: this is pure, it runs
  * against the real GeoJSON in tests, and the ray-casting rule can be reasoned
@@ -22,8 +21,9 @@ export type Polygon = Ring[];
 
 export type BBox = { west: number; south: number; east: number; north: number };
 
-/** A district pulled out of the boundary layer, ready to test against a point. */
+/** One outline pulled out of a boundary layer, ready to test against a point. */
 export type DistrictShape = {
+  /** The feature's `id` (or geoBoundaries' `shapeName` in older files). */
   district: string;
   polygons: Polygon[];
   bbox: BBox;
@@ -116,9 +116,9 @@ type GeoFeature = {
  * Turn a GeoJSON FeatureCollection into testable shapes.
  *
  * Anything that is not a Polygon or MultiPolygon is skipped rather than guessed
- * at, and the district name is taken from geoBoundaries' `shapeName`. A feature
- * with no usable name is dropped: an unnamed polygon cannot be returned as an
- * answer to the customer.
+ * at. Each shape is keyed by the feature's `id`, which matches a gazetteer unit
+ * (older geoBoundaries files used `shapeName`). A feature with no key is
+ * dropped: an unnamed polygon cannot be returned as an answer to the customer.
  */
 export function parseDistrictFeatures(raw: unknown): DistrictShape[] {
   const collection = raw as { features?: GeoFeature[] };
@@ -128,7 +128,7 @@ export function parseDistrictFeatures(raw: unknown): DistrictShape[] {
   for (const feature of features) {
     const geometry = feature?.geometry;
     if (!geometry) continue;
-    const name = feature.properties?.shapeName;
+    const name = feature.properties?.id ?? feature.properties?.shapeName;
     if (typeof name !== 'string' || name.trim() === '') continue;
 
     let polygons: Polygon[];

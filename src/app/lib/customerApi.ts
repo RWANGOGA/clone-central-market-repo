@@ -10,9 +10,11 @@ export interface CustomerProfile {
   email?: string;
   region: string;
   district?: string;
+  county?: string;
   subCounty?: string;
   parish?: string;
   village?: string;
+  placeId?: string;
   address: string;
   createdAt: string;
   orderCount: number;
@@ -33,9 +35,11 @@ export type CustomerProfileUpdate = {
   email?: string | null;
   region?: string;
   district?: string | null;
+  county?: string | null;
   subCounty?: string | null;
   parish?: string | null;
   village?: string | null;
+  placeId?: string | null;
   address?: string;
   /** Required by the API when phone or email changes. */
   currentPassword?: string;
@@ -57,9 +61,11 @@ export interface CustomerOrder {
     address: string;
     region: string;
     district?: string;
+    county?: string;
     subCounty?: string;
     parish?: string;
     village?: string;
+    placeId?: string;
   };
   items: {
     id: number;
@@ -114,9 +120,11 @@ export interface CustomerAddress {
   phone: string;
   region: string;
   district: string | null;
+  county: string | null;
   subCounty: string | null;
   parish: string | null;
   village: string | null;
+  placeId: string | null;
   address: string;
   isDefault: boolean;
   createdAt: string;
@@ -128,9 +136,11 @@ export type CustomerAddressInput = {
   phone: string;
   region: string;
   district?: string | null;
+  county?: string | null;
   subCounty?: string | null;
   parish?: string | null;
   village?: string | null;
+  placeId?: string | null;
   address: string;
   isDefault?: boolean;
 };
@@ -215,9 +225,11 @@ export async function createOrder(
     phone: string;
     region: string;
     district?: string;
+    county?: string;
     subCounty?: string;
     parish?: string;
     village?: string;
+    placeId?: string;
     address: string;
     lat?: number;
     lng?: number;
@@ -300,9 +312,11 @@ export interface TrackedOrder {
     address?: string;
     region?: string;
     district?: string | null;
+    county?: string | null;
     subCounty?: string | null;
     parish?: string | null;
     village?: string | null;
+    placeId?: string | null;
     /** Buyer's own pin when they used "current location"; the map prefers it. */
     lat?: number;
     lng?: number;

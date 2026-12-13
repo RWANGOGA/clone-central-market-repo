@@ -57,13 +57,17 @@ export async function POST(request: Request) {
         address: customer.address,
         region: customer.region,
         district: customer.district,
+        county: customer.county,
         subCounty: customer.subCounty,
         parish: customer.parish,
         village: customer.village,
+        placeId: customer.placeId,
       };
 
-  const location = await checkLocation(address);
-  if (!location.ok) return json({ error: location.message, conflict: { level: location.level } }, { status: 422 });
+  // Every order is traced to its village (LC1), so the chain must reach it.
+  const checked = await checkLocation(address, { requireVillage: true });
+  if (!checked.ok) return json({ error: checked.message, conflict: { level: checked.level } }, { status: 422 });
+  const { ok: _ok, ...location } = checked;
 
   const ip = getClientIp(request);
   if (ip && !(await allow(`order-create-ip:${ip}`, 10, 60 * 60))) {
@@ -173,6 +177,11 @@ export async function POST(request: Request) {
         phone: address.phone,
         region: location.region,
         district: location.district,
+        county: location.county,
+        subCounty: location.subCounty,
+        parish: location.parish,
+        village: location.village,
+        placeId: location.placeId,
         shippingAddress: { ...address, ...location },
       }).returning();
 
@@ -286,8 +295,10 @@ function normalizeGuestAddress(input: GuestShipping) {
   return {
     ...input,
     district: input.district ?? null,
+    county: input.county ?? null,
     subCounty: input.subCounty ?? null,
     parish: input.parish ?? null,
     village: input.village ?? null,
+    placeId: input.placeId ?? null,
   };
 }

@@ -1,96 +1,84 @@
-import { db } from '@/db';
-import { districts, regions } from '@/db/schema';
-import { eq } from 'drizzle-orm';
-import { validateSelection, type GeoNodeLite } from '@/lib/geoValidate';
+import { resolveNames, resolvePlace, LEVEL_LABEL, type Level } from '@/lib/gazetteer';
 
 /**
  * Server-side guard for any payload that carries an administrative location.
  *
  * The client cascade stops a shopper picking Central Region with a Northern
  * district, but a client is not a security boundary. Anything persisted or used
- * to route a delivery goes through here first, so an inconsistent pair is
+ * to route a delivery goes through here first, so an inconsistent chain is
  * rejected at the edge rather than silently corrected.
+ *
+ * When a `placeId` is sent it wins: the whole chain is read from the register,
+ * and the names sent beside it only have to agree. Without one, the names are
+ * walked from the region down.
  */
 
 export type LocationInput = {
   region?: string | null;
   district?: string | null;
+  county?: string | null;
   subCounty?: string | null;
   parish?: string | null;
   village?: string | null;
+  placeId?: string | null;
 };
 
-export type LocationCheck =
-  | { ok: true; region: string; district: string | null; subCounty: string | null; parish: string | null; village: string | null }
-  | { ok: false; message: string; level: string };
+export type CheckedLocation = {
+  region: string;
+  district: string | null;
+  county: string | null;
+  subCounty: string | null;
+  parish: string | null;
+  village: string | null;
+  placeId: string | null;
+};
 
-/** Builds the region -> district -> … tree once per request. */
-export async function loadGeoTree(): Promise<GeoNodeLite[]> {
-  const [allRegions, allDistricts] = await Promise.all([
-    db.select().from(regions),
-    db.select().from(districts),
-  ]);
+export type LocationCheck = ({ ok: true } & CheckedLocation) | { ok: false; message: string; level: string };
 
-  const byRegion = new Map<number, typeof allDistricts>();
-  for (const district of allDistricts) {
-    byRegion.set(district.regionId, [...(byRegion.get(district.regionId) ?? []), district]);
-  }
+export type LocationRule = {
+  /**
+   * Orders and saved delivery addresses must name the village, so every basket
+   * can be traced to its LC1. A profile may stop higher up.
+   */
+  requireVillage?: boolean;
+};
 
-  return allRegions.map((region) => ({
-    id: region.id,
-    name: region.name,
-    kind: 'Region',
-    children: (byRegion.get(region.id) ?? []).map((district) => ({
-      id: district.id,
-      name: district.name,
-      kind: district.kind,
-      // Sub-counties and below are not populated yet. Returning an empty list
-      // here is what makes validation reject a sub-county name rather than
-      // accept an unverifiable one.
-      children: [],
-    })),
-  }));
-}
+export async function checkLocation(input: LocationInput, rule: LocationRule = {}): Promise<LocationCheck> {
+  const placeId = typeof input.placeId === 'string' && input.placeId.trim() ? input.placeId.trim() : null;
 
-export async function checkLocation(input: LocationInput): Promise<LocationCheck> {
-  if (!input.region || !input.region.trim()) {
+  if (!placeId && (!input.region || !input.region.trim())) {
     return { ok: false, level: 'region', message: 'A region is required.' };
   }
 
-  const tree = await loadGeoTree();
-  const result = validateSelection(tree, {
+  const selection = {
     region: input.region,
-    district: input.district ?? '',
-    subCounty: input.subCounty ?? '',
-    parish: input.parish ?? '',
-    village: input.village ?? '',
-  });
+    district: input.district,
+    county: input.county,
+    subCounty: input.subCounty,
+    parish: input.parish,
+    village: input.village,
+  };
+  const result = placeId ? resolvePlace(placeId, selection) : resolveNames(selection);
 
-  if (!result.ok) {
-    return { ok: false, level: result.level, message: result.message };
+  if (!result.ok) return { ok: false, level: result.level, message: result.message };
+
+  if (rule.requireVillage && result.unit?.level !== 'village') {
+    const level: Level = result.missing[0] ?? 'village';
+    return {
+      ok: false,
+      level,
+      message: `Choose the ${LEVEL_LABEL[level].toLowerCase()}, down to the village, so the rider can find you.`,
+    };
   }
-
-  const at = (level: string) =>
-    result.resolved.find((entry) => entry.level === level)?.name ?? null;
 
   return {
     ok: true,
-    region: input.region.trim(),
-    district: at('district'),
-    subCounty: at('subCounty'),
-    parish: at('parish'),
-    village: at('village'),
+    region: result.chain.region!,
+    district: result.chain.district,
+    county: result.chain.county,
+    subCounty: result.chain.subCounty,
+    parish: result.chain.parish,
+    village: result.chain.village,
+    placeId: result.placeId,
   };
-}
-
-/** Region a district id belongs to, for callers holding ids rather than names. */
-export async function regionNameForDistrict(districtId: number): Promise<string | null> {
-  const row = await db
-    .select({ regionName: regions.name })
-    .from(districts)
-    .innerJoin(regions, eq(districts.regionId, regions.id))
-    .where(eq(districts.id, districtId))
-    .limit(1);
-
-  return row[0]?.regionName ?? null;
 }

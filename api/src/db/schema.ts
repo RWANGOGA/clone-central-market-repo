@@ -102,9 +102,16 @@ export const customers = pgTable('customers', {
   passwordHash: text('password_hash').notNull().default(''),
   region: text('region').notNull(),
   district: text('district'),
+  county: text('county'),
   subCounty: text('sub_county'),
   parish: text('parish'),
   village: text('village'),
+  /**
+   * The deepest unit chosen, as a gazetteer id (lib/gazetteer.ts), e.g.
+   * "village:kampala-kampala-central-bukesa/church-zone". The names beside it
+   * are what the customer saw; this is what they meant.
+   */
+  placeId: text('place_id'),
   address: text('address').notNull(),
   active: boolean('active').notNull().default(true),
   createdAt: text('created_at')
@@ -130,9 +137,16 @@ export const customerAddresses = pgTable('customer_addresses', {
   phone: text('phone').notNull(),
   region: text('region').notNull(),
   district: text('district'),
+  county: text('county'),
   subCounty: text('sub_county'),
   parish: text('parish'),
   village: text('village'),
+  /**
+   * The deepest unit chosen, as a gazetteer id (lib/gazetteer.ts), e.g.
+   * "village:kampala-kampala-central-bukesa/church-zone". The names beside it
+   * are what the customer saw; this is what they meant.
+   */
+  placeId: text('place_id'),
   address: text('address').notNull(),
   isDefault: boolean('is_default').notNull().default(false),
   createdAt: text('created_at')
@@ -465,9 +479,11 @@ export const orders = pgTable('orders', {
     address: string;
     region: string;
     district: string | null;
+    county?: string | null;
     subCounty: string | null;
     parish: string | null;
     village: string | null;
+    placeId?: string | null;
     /**
      * Optional pin captured from the device when the buyer used "current
      * location". Kept beside the address so the market can drop the basket
@@ -489,6 +505,16 @@ export const orders = pgTable('orders', {
   phone: text('phone'),
   region: text('region'),
   district: text('district'),
+  /**
+   * The rest of the chain, down to the village, so staff can ask "which
+   * parishes ordered this week" without unpacking JSON. place_id is the
+   * village's gazetteer id; orders placed before it existed have null.
+   */
+  county: text('county'),
+  subCounty: text('sub_county'),
+  parish: text('parish'),
+  village: text('village'),
+  placeId: text('place_id'),
 
   createdAt: text('created_at')
     .notNull()
@@ -503,6 +529,8 @@ export const orders = pgTable('orders', {
   index('idx_orders_status').on(table.status),
   index('idx_orders_customer').on(table.customerId),
   index('idx_orders_region').on(table.region),
+  index('idx_orders_district').on(table.district),
+  index('idx_orders_place').on(table.placeId),
   index('idx_orders_phone').on(table.phone),
 ]);
 
@@ -666,14 +694,13 @@ export const stockMovements = pgTable('stock_movements', {
 ]);
 
 /**
- * Uganda's administrative hierarchy.
+ * Superseded: no code reads these five tables any more.
  *
- * Regions and districts are seeded from geoBoundaries (gbOpen), which carries
- * real polygon geometry for ADM1 and ADM2. Sub-counties, parishes and villages
- * have no equivalent open boundary dataset, so those three tables are seeded
- * empty and are ready to be populated from UBOS, a district registry, or
- * OpenStreetMap. `hasGeometry` records whether real outlines exist for a level
- * so the client never draws an empty polygon and reports it as a data gap.
+ * Uganda's hierarchy, region to village, now comes from the gazetteer file
+ * (api/data/geo/uganda, served by lib/gazetteer.ts). The tables stay in the
+ * schema only because `db:push` runs before every deploy and refuses a
+ * destructive change; dropping them is a manual step (see README, "Location
+ * data"). Do not write to them.
  */
 export const regions = pgTable('regions', {
   id: serial('id').primaryKey(),

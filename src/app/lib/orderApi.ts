@@ -51,6 +51,12 @@ export type OrderRow = {
   phone: string | null;
   region: string | null;
   district: string | null;
+  /** The rest of the chain; null on orders placed before villages were required. */
+  county?: string | null;
+  subCounty?: string | null;
+  parish?: string | null;
+  village?: string | null;
+  placeId?: string | null;
   total: number;
   currency: string;
   itemCount: number;
@@ -129,6 +135,15 @@ export type OrderDetail = OrderRow & {
     address: string;
     region: string;
     district: string | null;
+    county?: string | null;
+    subCounty?: string | null;
+    parish?: string | null;
+    village?: string | null;
+    placeId?: string | null;
+    lat?: number;
+    lng?: number;
+    accuracyM?: number;
+    locationSource?: 'gps' | 'manual';
   } | null;
   items: OrderItem[];
   payments: PaymentRow[];

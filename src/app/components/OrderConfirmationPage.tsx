@@ -23,9 +23,11 @@ interface CustomerInfo {
   phone: string;
   region: string;
   district: string;
+  county?: string;
   subCounty: string;
   parish: string;
   village: string;
+  placeId?: string;
   address: string;
 }
 
@@ -168,23 +170,18 @@ export default function OrderConfirmationPage({
   const whenFor = (key: string) => order?.timeline.find((event) => event.toStatus === key)?.at ?? null;
 
   const address = order?.shippingAddress;
+  // One source for the whole chain: the order's own address once loaded, the
+  // form's copy until then. Mixing them level by level could print a parish
+  // from one place under a district from another.
+  const place = address ?? customerInfo;
   const addressLines = [
-    address?.fullName || customerInfo.fullName,
-    address?.address || customerInfo.address,
-    [
-      address?.village || customerInfo.village,
-      address?.parish || customerInfo.parish,
-      address?.subCounty || customerInfo.subCounty,
-      address?.district || customerInfo.district,
-    ]
-      .filter(Boolean)
-      .join(', '),
-    address?.region || customerInfo.region,
-    address?.phone || customerInfo.phone,
+    place.fullName,
+    place.address,
+    [place.village, place.parish, place.subCounty, place.district].filter(Boolean).join(', '),
+    place.region,
+    place.phone,
   ].filter((line) => typeof line === 'string' && line.trim() !== '');
 
-  const deliveryDistrict = address?.district || order?.district || customerInfo.district;
-  const deliveryRegion = address?.region || order?.region || customerInfo.region;
   // Only a real device fix has both coordinates; the map falls back to the
   // district centroid when this is null.
   const deliveryPin =
@@ -540,7 +537,12 @@ export default function OrderConfirmationPage({
               )}
 
               {/* Delivery location */}
-              <DeliveryLocationMap district={deliveryDistrict} region={deliveryRegion} address={address?.address || customerInfo.address} pin={deliveryPin} />
+              <DeliveryLocationMap
+                placeId={place.placeId || null}
+                chain={place}
+                address={place.address}
+                pin={deliveryPin}
+              />
 
               <div className="grid grid-cols-2 gap-4 pt-1 border-t border-neutral-100">
                 <div>

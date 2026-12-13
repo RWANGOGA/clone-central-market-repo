@@ -8,9 +8,11 @@ export type CustomerDto = Pick<
   | 'email'
   | 'region'
   | 'district'
+  | 'county'
   | 'subCounty'
   | 'parish'
   | 'village'
+  | 'placeId'
   | 'address'
 >;
 
@@ -23,9 +25,11 @@ export function toCustomerDto(customer: Customer): CustomerDto {
     email: customer.email,
     region: customer.region,
     district: customer.district,
+    county: customer.county,
     subCounty: customer.subCounty,
     parish: customer.parish,
     village: customer.village,
+    placeId: customer.placeId,
     address: customer.address,
   };
 }

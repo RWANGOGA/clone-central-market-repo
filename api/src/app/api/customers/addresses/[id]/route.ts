@@ -4,7 +4,7 @@ import { db } from '@/db';
 import { customerAddresses } from '@/db/schema';
 import { getCurrentCustomer } from '@/lib/customerSession';
 import { error, json } from '@/lib/http';
-import { checkLocation } from '@/lib/locationGuard';
+import { checkLocation, type CheckedLocation } from '@/lib/locationGuard';
 import { ugandanPhone } from '@/lib/orderInput';
 import { csrfCheck } from '@/lib/security';
 
@@ -16,9 +16,12 @@ const addressPatchSchema = z.object({
   phone: ugandanPhone.optional(),
   region: z.string().trim().min(1).max(100).optional(),
   district: z.string().trim().max(100).nullable().optional(),
+  county: z.string().trim().max(100).nullable().optional(),
   subCounty: z.string().trim().max(100).nullable().optional(),
   parish: z.string().trim().max(100).nullable().optional(),
   village: z.string().trim().max(100).nullable().optional(),
+  /** Gazetteer id of the deepest unit chosen; wins over the names when sent. */
+  placeId: z.string().trim().max(200).nullable().optional(),
   address: z.string().trim().min(3).max(500).optional(),
   isDefault: z.boolean().optional(),
 }).strict();
@@ -49,15 +52,35 @@ export async function PATCH(request: Request, { params }: Ctx) {
   }
 
   const input = parsed.data;
-  const location = await checkLocation({
-    region: input.region ?? existing.region,
-    district: input.district === undefined ? existing.district : input.district,
-    subCounty: input.subCounty === undefined ? existing.subCounty : input.subCounty,
-    parish: input.parish === undefined ? existing.parish : input.parish,
-    village: input.village === undefined ? existing.village : input.village,
-  });
-  if (!location.ok) {
-    return json({ error: location.message, conflict: { level: location.level } }, { status: 422 });
+
+  /**
+   * Renaming an address or making it the default does not re-check where it
+   * is: rows saved before the village register existed would otherwise become
+   * impossible to touch. Moving it does, and then it must reach the village.
+   */
+  // placeId alone is not a move: the form fills it in for old names-only rows.
+  const LOCATION_KEYS = ['region', 'district', 'county', 'subCounty', 'parish', 'village'] as const;
+  const moved = LOCATION_KEYS.some((key) => input[key] !== undefined && (input[key] ?? '') !== (existing[key] ?? ''));
+
+  let location: Partial<Omit<CheckedLocation, "region">> & { region?: string } = {};
+  if (moved) {
+    const checked = await checkLocation(
+      {
+        region: input.region ?? existing.region,
+        district: input.district === undefined ? existing.district : input.district,
+        county: input.county === undefined ? existing.county : input.county,
+        subCounty: input.subCounty === undefined ? existing.subCounty : input.subCounty,
+        parish: input.parish === undefined ? existing.parish : input.parish,
+        village: input.village === undefined ? existing.village : input.village,
+        placeId: input.placeId ?? null,
+      },
+      { requireVillage: true },
+    );
+    if (!checked.ok) {
+      return json({ error: checked.message, conflict: { level: checked.level } }, { status: 422 });
+    }
+    const { ok: _ok, ...resolved } = checked;
+    location = resolved;
   }
 
   const updated = await db.transaction(async (tx) => {

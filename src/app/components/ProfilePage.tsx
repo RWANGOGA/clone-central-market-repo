@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { formatStamp } from '../lib/time';
-import GeoCascade, { EMPTY_SELECTION } from './GeoCascade';
-import { fetchHierarchy, type GeoNode } from '../lib/geoApi';
+import LocationPicker, { EMPTY_LOCATION, isVillageChosen, type LocationValue } from './LocationPicker';
+import { describeChain } from '../lib/geoApi';
 import StatusBar from './shared/StatusBar';
 import svgPaths from "../imports/svg-s5y93igtx2";
 import { formatUgx } from "../lib/currency";
@@ -15,9 +15,11 @@ interface ProfilePageProps {
     phone: string;
     region: string;
     district: string;
+    county: string;
     subCounty: string;
     parish: string;
     village: string;
+    placeId: string;
     address: string;
   };
   customerSession: {
@@ -27,9 +29,11 @@ interface ProfilePageProps {
     email?: string;
     region: string;
     district?: string;
+    county?: string;
     subCounty?: string;
     parish?: string;
     village?: string;
+    placeId?: string;
     address: string;
   } | null;
   onUpdateCustomerInfo: (info: {
@@ -37,9 +41,11 @@ interface ProfilePageProps {
     phone: string;
     region: string;
     district: string;
+    county: string;
     subCounty: string;
     parish: string;
     village: string;
+    placeId: string;
     address: string;
   }) => void;
   onBack: () => void;
@@ -60,8 +66,7 @@ type AddressDraft = {
   label: string;
   fullName: string;
   phone: string;
-  region: string;
-  district: string;
+  location: LocationValue;
   address: string;
   isDefault: boolean;
 };
@@ -70,11 +75,33 @@ const EMPTY_ADDRESS_DRAFT: AddressDraft = {
   label: 'Home',
   fullName: '',
   phone: '',
-  region: '',
-  district: '',
+  location: EMPTY_LOCATION,
   address: '',
   isDefault: false,
 };
+
+type Located = {
+  region?: string | null;
+  district?: string | null;
+  county?: string | null;
+  subCounty?: string | null;
+  parish?: string | null;
+  village?: string | null;
+  placeId?: string | null;
+};
+
+/** A stored row's chain as the picker's value; missing levels become ''. */
+function locationOf(row: Located): LocationValue {
+  return {
+    region: row.region ?? '',
+    district: row.district ?? '',
+    county: row.county ?? '',
+    subCounty: row.subCounty ?? '',
+    parish: row.parish ?? '',
+    village: row.village ?? '',
+    placeId: row.placeId ?? '',
+  };
+}
 
 /**
  * The notification and delivery flags the server will store.
@@ -137,15 +164,6 @@ export default function ProfilePage({
   const [addresses, setAddresses] = useState<CustomerAddress[]>([]);
   const [addressEditor, setAddressEditor] = useState<{ id: number | null; draft: AddressDraft } | null>(null);
   const [addressError, setAddressError] = useState<string | null>(null);
-  const [hierarchy, setHierarchy] = useState<GeoNode[] | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    fetchHierarchy(controller.signal)
-      .then((result) => setHierarchy(result?.regions ?? null))
-      .catch(() => setHierarchy(null));
-    return () => controller.abort();
-  }, []);
   const [addressSaving, setAddressSaving] = useState(false);
   const [reorderingReference, setReorderingReference] = useState<string | null>(null);
   const [reorderFeedback, setReorderFeedback] = useState<{ tone: 'ok' | 'warn' | 'error'; lines: string[] } | null>(null);
@@ -158,11 +176,7 @@ export default function ProfilePage({
       onUpdateCustomerInfo({
         fullName: data.fullName,
         phone: data.phone,
-        region: data.region,
-        district: data.district || '',
-        subCounty: data.subCounty || '',
-        parish: data.parish || '',
-        village: data.village || '',
+        ...locationOf(data),
         address: data.address,
       });
     } catch (err) {
@@ -251,8 +265,10 @@ export default function ProfilePage({
   const displayName = profile?.fullName?.trim() || customerInfo.fullName.trim() || 'Guest shopper';
   const displayPhone = profile?.phone?.trim() || customerInfo.phone.trim() || 'No number saved';
   const displayAddress = profile?.address?.trim() || customerInfo.address.trim() || 'No delivery address saved';
-  const displayPlace = [profile?.district || customerInfo.district, profile?.region || customerInfo.region].filter(Boolean).join(', ');
-  const displayPlaceOrDefault = displayPlace || 'Kampala, Central Region';
+  // Village first, from one source: mixing the loaded profile with the session
+  // copy level by level could show a parish that is not in the district.
+  const displayPlace = describeChain(locationOf(profile ?? customerInfo)) || (profile?.region ?? customerInfo.region);
+  const placeIncomplete = Boolean(profile) && !isVillageChosen(locationOf(profile!));
 
   const memberSince = profile?.createdAt ? formatStamp(profile.createdAt, { month: 'long', year: 'numeric' }) : '';
 
@@ -308,9 +324,11 @@ export default function ProfilePage({
         email: editedEmail.trim(),
         region: editedInfo.region.trim(),
         district: editedInfo.district.trim(),
+        county: editedInfo.county.trim(),
         subCounty: editedInfo.subCounty.trim(),
         parish: editedInfo.parish.trim(),
         village: editedInfo.village.trim(),
+        placeId: editedInfo.placeId || null,
         address: editedInfo.address.trim(),
       });
       // The update response has no createdAt; keep the one already loaded.
@@ -319,11 +337,7 @@ export default function ProfilePage({
       onUpdateCustomerInfo({
         fullName: saved.fullName,
         phone: saved.phone,
-        region: saved.region,
-        district: saved.district || '',
-        subCounty: saved.subCounty || '',
-        parish: saved.parish || '',
-        village: saved.village || '',
+        ...locationOf(saved),
         address: saved.address,
       });
       setIsEditing(false);
@@ -389,8 +403,7 @@ export default function ProfilePage({
             label: address.label,
             fullName: address.fullName,
             phone: address.phone,
-            region: address.region,
-            district: address.district ?? '',
+            location: locationOf(address),
             address: address.address,
             isDefault: address.isDefault,
           }
@@ -398,8 +411,7 @@ export default function ProfilePage({
             ...EMPTY_ADDRESS_DRAFT,
             fullName: profile?.fullName ?? customerInfo.fullName,
             phone: profile?.phone ?? customerInfo.phone,
-            region: profile?.region ?? customerInfo.region,
-            district: profile?.district ?? customerInfo.district,
+            location: locationOf(profile ?? customerInfo),
           },
     });
   };
@@ -416,10 +428,13 @@ export default function ProfilePage({
       draft.label.trim().length === 0 ||
       draft.fullName.trim().length < 2 ||
       draft.phone.trim().length === 0 ||
-      draft.region.trim().length === 0 ||
       draft.address.trim().length < 3
     ) {
-      setAddressError('Fill in the label, name, phone, region and delivery address.');
+      setAddressError('Fill in the label, name, phone and delivery address.');
+      return;
+    }
+    if (!isVillageChosen(draft.location)) {
+      setAddressError('Choose the place down to the village, so the rider can find it.');
       return;
     }
 
@@ -429,8 +444,13 @@ export default function ProfilePage({
       label: draft.label.trim(),
       fullName: draft.fullName.trim(),
       phone: draft.phone.trim(),
-      region: draft.region.trim(),
-      district: draft.district.trim() || null,
+      region: draft.location.region,
+      district: draft.location.district || null,
+      county: draft.location.county || null,
+      subCounty: draft.location.subCounty || null,
+      parish: draft.location.parish || null,
+      village: draft.location.village || null,
+      placeId: draft.location.placeId,
       address: draft.address.trim(),
       isDefault: draft.isDefault,
     };
@@ -906,11 +926,8 @@ export default function ProfilePage({
                       setEditedInfo({
                         fullName: profile?.fullName || customerInfo.fullName,
                         phone: profile?.phone || customerInfo.phone,
-                        region: profile?.region || customerInfo.region,
-                        district: profile?.district || customerInfo.district,
-                        subCounty: profile?.subCounty || customerInfo.subCounty,
-                        parish: profile?.parish || customerInfo.parish,
-                        village: profile?.village || customerInfo.village,
+                        // The whole chain from one source, never mixed level by level.
+                        ...locationOf(profile ?? customerInfo),
                         address: profile?.address || customerInfo.address,
                       });
                       setEditedEmail(profile?.email ?? '');
@@ -990,16 +1007,10 @@ export default function ProfilePage({
                   )}
                   {/* The same picker as checkout: free text let people save a
                       district name the server then refused. */}
-                  <GeoCascade
-                    hierarchy={hierarchy}
-                    value={{
-                      region: editedInfo.region,
-                      district: editedInfo.district,
-                      subCounty: editedInfo.subCounty,
-                      parish: editedInfo.parish,
-                      village: editedInfo.village,
-                    }}
-                    onChange={(next) => setEditedInfo({ ...editedInfo, ...next })}
+                  <LocationPicker
+                    value={locationOf(editedInfo)}
+                    requireVillage
+                    onChange={(next) => setEditedInfo((prev) => ({ ...prev, ...next }))}
                   />
                 </div>
               ) : (
@@ -1008,7 +1019,12 @@ export default function ProfilePage({
                   <p className="text-muted-foreground">{displayPhone}</p>
                   {profile?.email && <p className="text-muted-foreground">{profile.email}</p>}
                   <p className="text-muted-foreground">{displayAddress}</p>
-                  <p className="text-muted-foreground">{displayPlaceOrDefault}</p>
+                  <p className="text-muted-foreground">{displayPlace || 'No location saved'}</p>
+                  {placeIncomplete && (
+                    <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[12.5px] leading-[18px] text-amber-800">
+                      Your saved location stops above village level. Tap Edit and choose your village, so checkout can fill it in.
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -1118,13 +1134,10 @@ export default function ProfilePage({
                       className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-[14px]"
                     />
                   </div>
-                  <GeoCascade
-                    hierarchy={hierarchy}
-                    value={{ ...EMPTY_SELECTION, region: addressEditor.draft.region, district: addressEditor.draft.district }}
-                    onChange={(next) => {
-                      updateAddressDraft('region', next.region);
-                      updateAddressDraft('district', next.district);
-                    }}
+                  <LocationPicker
+                    value={addressEditor.draft.location}
+                    requireVillage
+                    onChange={(next) => updateAddressDraft('location', next)}
                   />
                   <div>
                     <label htmlFor="addr-address" className="text-[12px] text-muted-foreground block mb-1">Delivery address and landmark</label>

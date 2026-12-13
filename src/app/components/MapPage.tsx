@@ -1,7 +1,6 @@
-import { useState } from 'react';
-import DeliveryMap from './DeliveryMap';
+import CoverageMap from './CoverageMap';
 import svgPaths from '../imports/svg-s5y93igtx2';
-import type { GeoNode } from '../lib/geoApi';
+import type { LocationValue } from './LocationPicker';
 import { PageTitle } from './shared/PageTitle';
 
 interface MapPageProps {
@@ -9,9 +8,10 @@ interface MapPageProps {
   onBack: () => void;
   onMenuClick: () => void;
   onCartClick: () => void;
-  /** Prefilled district name from the checkout form, if any. */
-  initialDistrict?: string;
-  onUseAsDeliveryPlace?: (name: string) => void;
+  /** The place on the checkout form, if any; the map opens there. */
+  initialPlaceId?: string | null;
+  /** Hands a chosen village back to checkout. */
+  onUseAsDeliveryPlace?: (place: LocationValue) => void;
 }
 
 export default function MapPage({
@@ -19,51 +19,17 @@ export default function MapPage({
   onBack,
   onMenuClick,
   onCartClick,
-  initialDistrict,
+  initialPlaceId,
   onUseAsDeliveryPlace,
 }: MapPageProps) {
-  const [picked, setPicked] = useState<string | null>(null);
-
-  const handleSelect = (node: GeoNode) => {
-    setPicked(node.name);
-  };
-
   return (
     <div className="bg-white relative size-full">
       {/* The map fills the frame below the header. */}
       <div className="absolute inset-x-0 bottom-0 top-[149px]">
-        <DeliveryMap onSelectPlace={handleSelect} />
+        <CoverageMap initialPlaceId={initialPlaceId} onDeliverHere={onUseAsDeliveryPlace} />
       </div>
 
       <Header cartCount={cartCount} onBack={onBack} onMenuClick={onMenuClick} onCartClick={onCartClick} />
-
-      {picked && (
-        <div className="absolute bottom-24 left-3 right-3 z-[1150] bg-white rounded-xl shadow-lg px-3 py-2.5 flex items-center gap-3">
-          <div className="min-w-0 flex-1">
-            <p className="text-[11px] uppercase tracking-wide text-muted-foreground font-medium">
-              Delivery point
-            </p>
-            <p className="text-[14px] font-medium text-black truncate">{picked}</p>
-          </div>
-          <button
-            onClick={() => onUseAsDeliveryPlace?.(picked)}
-            className="shrink-0 bg-brand text-white text-[12px] font-medium px-3 py-2 rounded-lg"
-          >
-            Use this
-          </button>
-        </div>
-      )}
-
-      {initialDistrict && !picked && (
-        <div className="absolute bottom-24 left-3 right-3 z-[1150] bg-white rounded-xl shadow-lg px-3 py-2">
-          <p className="text-[11px] uppercase tracking-wide text-muted-foreground font-medium">
-            From your checkout
-          </p>
-          <p className="text-[14px] font-medium text-black">
-            {initialDistrict}
-          </p>
-        </div>
-      )}
     </div>
   );
 }

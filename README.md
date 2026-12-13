@@ -46,7 +46,7 @@ rather than a missing variable:
 ```bash
 set -a; . api/.env.local; set +a
 npm run db:push  --prefix api   # create the tables
-npm run db:seed  --prefix api   # catalogue, geography, stock, staff login
+npm run db:seed  --prefix api   # catalogue, stock, markets, staff login
 ```
 
 A database that already exists needs neither command. `db:push` on a populated
@@ -81,16 +81,70 @@ the Postgres data lives on Neon. `DEPLOYING.md` covers the order to do it in, th
 two variables that tie the halves together, and the free-plan limits that matter
 during a demo.
 
-## Coverage map
+## Where customers are: region to village
 
-The app has an interactive map of Uganda at **Menu > Coverage map**. It draws
-real region and district boundaries, pans and zooms when you pick a region, and
-drills down from region to district.
+Every order is traced to the customer's village (their LC1). The shop knows all
+of Uganda's administrative units from the Electoral Commission's gazetteer:
 
-Boundaries come from geoBoundaries gbOpen ADM1 and ADM2 (public domain), cached
-in `api/data/geo/`. Sub-county, parish and village levels are modelled in the
-database and served as empty lists, because no open dataset publishes those
-outlines. The map says so rather than drawing an empty frame.
+| Level | Count | Examples |
+|---|---|---|
+| Region | 4 | Central Region |
+| District | 136 | Kampala (capital city), Wakiso, Mbarara |
+| County or municipality, plus the 10 cities | 332 | Kyadondo County, Mbarara City |
+| Sub-county, town council or division | 2,191 | Kira Division, Kampala Central |
+| Parish or ward | 10,717 | Bukesa, Kamukuzi Ward |
+| Village or cell | 71,230 | Church Zone, Kisasizi |
+
+How a customer gives their location:
+
+- **Search.** Type a village, parish or sub-county and pick it. Every level
+  above it fills in.
+- **Step by step.** Each list holds only what lies under the choice above it.
+  Changing a level clears everything below. Kampala goes straight from the city
+  to its divisions; other districts have counties first. The lists follow the
+  register, so a level a place does not have is never shown.
+- **Use my location.** The phone's position is matched against sub-county and
+  parish boundaries, so it usually lands on the right parish. The customer then
+  picks the village from that parish's list. Villages have no published
+  boundaries, so a village is never guessed.
+- **Pick on the map.** Drill down on the coverage map and tap "Deliver to …".
+
+Signup, checkout, saved addresses and a profile edit that moves the customer all
+require the village, and the API checks it, not just the screens. An address
+saved before this keeps working until the customer changes it. Each saved row
+keeps the names it showed plus a `place_id`, the village's register id, e.g.
+`village:kampala-kampala-central-bukesa/church-zone`. The server reads the chain
+from that id and refuses names that disagree with it, so a hand-made request
+cannot put a Kampala village in Northern Region.
+
+Staff see the whole chain on each order under **Deliver to**, with a link to the
+buyer's GPS pin when they shared one. Order search also matches village, parish,
+sub-county and district names.
+
+The data lives in `api/data/geo/uganda/`. It is compiled from
+[uganda-locale](https://github.com/kakandemanwell/uganda) (CC BY 4.0), which is
+built from the Electoral Commission's July 2022 gazetteer and processed UBOS
+census boundaries. The API loads that one file into memory, so there is nothing
+to seed. To refresh it when units change, see `api/data/geo/uganda/NOTICE.md`.
+The licence requires credit, which the map shows.
+
+## Maps
+
+**Menu > Coverage map** draws Uganda from regions down to parishes on a real
+map. Tap an area to go a level down, or search a place by name. The crosshair
+button finds you. **Map / Satellite** switches the background; satellite helps a
+rider spot a compound by its roof where the street has no name. At parish level
+the villages are listed, and the map can hand one to checkout.
+
+The order page shows the delivery parish shaded, with the buyer's pin on top if
+they shared their location.
+
+Street tiles come from OpenStreetMap's own servers by default. Their fair-use
+policy suits a demo, not a busy shop. Before real traffic, set
+`VITE_MAP_TILES_URL` and `VITE_MAP_TILES_ATTRIBUTION` at build time to a tile
+provider you have an account with (MapTiler, Stadia, Thunderforest or your own
+server). Satellite tiles are Esri World Imagery, which has its own terms for
+commercial use.
 
 ## Staff area
 
@@ -146,7 +200,7 @@ npm run dev --prefix api       # http://localhost:3000
 
 See `api/README.md` for the endpoint reference.
 
-The cart, the payment intents, the geography hierarchy and the product
+The cart, the payment intents, the location register and the product
 catalogue are all connected to this API. The catalogue is read live, so a
 product added in the staff area appears in the shop; the figures compiled into
 `src/app/App.tsx` are only the fallback for when the API is unreachable.

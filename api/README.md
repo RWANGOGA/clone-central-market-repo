@@ -181,95 +181,98 @@ the cart rather than converting it into an order.
 | `GET` | `/api/admin/orders/:idOrRef` | One order with items and payments |
 | `PATCH` | `/api/admin/orders/:idOrRef` | Move fulfilment state; `{ status, note }` |
 | `PATCH` | `/api/admin/inventory/products/:id` | Adjust stock: `{ delta, reason }` |
-| `GET` | `/api/geo/hierarchy` | Whole tree, plus per-level counts and whether outlines exist |
-| `GET` | `/api/geo/locate?place=&region=` | Resolve a place name to coordinates |
-| `GET` | `/api/geo/validate?region=&district=` | Check a selection is internally consistent |
-| `GET` | `/api/geo/validate?path=3,17` | Children of one parent, for a cascading select |
-| `POST` | `/api/geo/validate` | Same check for a cascading state object |
-| `GET` | `/api/geo/boundaries/regions` | ADM1 polygons, geoBoundaries gbOpen |
-| `GET` | `/api/geo/boundaries/districts` | ADM2 polygons, geoBoundaries gbOpen |
+| `GET` | `/api/geo/hierarchy` | Regions with their districts, plus the count at every level |
+| `GET` | `/api/geo/children?parent=` | The units directly under one id; no parent means the regions |
+| `GET` | `/api/geo/place?id=` | One unit with its chain and lineage |
+| `GET` | `/api/geo/search?q=&within=&level=` | Find a place by name at any level, villages included |
+| `GET` | `/api/geo/validate?region=&district=&…` or `?placeId=` | Is this chain real, each level inside the one above |
+| `POST` | `/api/geo/validate` | The same check for a JSON body |
+| `GET` | `/api/geo/reverse?lat=&lng=` | Which parish (or sub-county, or district) a pin is in |
+| `GET` | `/api/geo/outline?id=` | One unit's outline; a village is drawn as its parish |
+| `GET` | `/api/geo/boundaries/:layer?within=` | Outlines: `regions`, `districts`, `cities`, `counties`, `subcounties`, `parishes` (the last three need `within`) |
 | `GET` | `/api/payments/methods` | Channels and providers available in Uganda |
 | `POST` | `/api/payments/intents` | Create an intent; the server prices it |
 | `GET` | `/api/payments/intents/:reference` | Poll status |
 | `PATCH` | `/api/payments/intents` | Report succeeded / failed / cancelled |
 
-### Boundary data is real only for two levels
+### Location register: region to village
 
-Regions and districts are seeded from geoBoundaries gbOpen, which is public
-domain and carries actual outlines for Uganda: ADM1 gives the 4 regions and
-ADM2 gives 151 districts. Those two files live in `api/data/geo/`.
+`src/lib/gazetteer.ts` holds Uganda's administrative units in memory: 4 regions,
+136 districts, 332 counties and municipalities (cities included), 2,191
+sub-counties, town councils and divisions, 10,717 parishes and wards, and
+71,230 villages and cells. It reads `data/geo/uganda/gazetteer.json.gz` (about
+830 KB) once per process. That takes about a quarter of a second and roughly
+75 MB of heap. The source and how to rebuild it are in
+`data/geo/uganda/NOTICE.md`.
 
-Sub-counties, parishes and villages are a different matter. geoBoundaries ADM3
-for Uganda returns 137 features named after districts, so it is not sub-county
-data, and no open dataset publishes parish or village boundaries. Villages have
-no geographic outline at all: they are addressed by name and landmark and
-overseen by the Local Council 1 chairperson.
+Units are addressed by the dataset's own ids, such as `district:wakiso` and
+`village:kampala-kampala-central-bukesa/church-zone`. A village's id is its
+parish's id plus its own name.
 
-So `sub_counties`, `parishes` and `villages` exist in the schema, are ready to
-populate, and are served as empty lists with `geometryAvailable: false`. The
-boundary route returns 404 with an explanation for those levels rather than an
-empty FeatureCollection, because an empty collection draws as a broken map.
-Populate them from UBOS or OpenStreetMap `admin_level` boundaries and drop in a
-boundary file.
+The chain is not a fixed six boxes. Kampala has no county tier, and a few
+districts hold sub-counties directly beside their counties. `/api/geo/children`
+returns whatever lies under a unit, with its level, and the client builds its
+lists from that.
 
-```bash
-npm run db:seed:geo --prefix api    # re-seed regions and districts
-```
+The five `regions` … `villages` tables in `src/db/schema.ts` are no longer read.
+They stay only because `db:push` runs before every deploy and refuses a
+destructive change; drop them by hand when convenient.
 
 ### Hierarchical integrity
 
-A selection must be consistent from the top down: anything chosen at a level
-has to belong to the level above it. Picking Central Region and then a district
-in Northern Region is rejected, not silently corrected, because guessing which
-one the customer meant is how a delivery ends up in the wrong region.
+Anything chosen at a level must belong to the level above it. Picking Central
+Region and then a Northern district is rejected and names the level that
+conflicts. It is never silently corrected, because guessing which one the
+customer meant is how a delivery ends up in the wrong district.
 
-The rule lives in `api/src/lib/geoValidate.ts` as a pure function over the
-hierarchy, so it can be tested at any depth. `src/app/lib/geoApi.ts` carries a
-deliberately identical client copy for immediate feedback; the server is the
-authority and the client copy is a convenience.
+`resolveNames` walks names from the region down:
 
-Two behaviours are enforced:
+- **A level needs its parent.** Naming a parish with no county chosen above it
+  is refused with "choose a county first".
+- **A tier the chain does not have is skipped,** such as Kampala's county.
+- **A level may be left empty only if every level below it is empty too.**
 
-  - **A level needs its parent.** A district cannot be matched until a region
-    is fixed, and reports exactly that rather than saying the name is not in
-    Uganda.
-  - **Changing a level clears everything below it** (`clearBelow`). This is the
-    one that matters in the UI: switching from Central to Northern Region must
-    not leave a Central district selected.
+`resolvePlace` starts from a `placeId` instead. The id is authoritative: the
+chain is read from the register, and any names sent with it must agree.
 
-Levels may be skipped, because sub-counties and below are not populated yet.
-Naming a level whose parent has none recorded is rejected, so an unverifiable
-place is never accepted.
+`lib/locationGuard.ts` wraps both and adds one rule: `requireVillage`. Every
+write that stores an address runs through it:
 
-`POST /api/customers` and `POST /api/orders` both run the check before writing,
-so a hand-crafted request cannot store or route an inconsistent pair.
+| Route | Village required |
+| --- | --- |
+| `POST /api/orders` | always |
+| `POST /api/customers/signup` | always |
+| `POST /api/customers/addresses` | always |
+| `PATCH /api/customers/addresses/:id` | when the address moves |
+| `PATCH /api/customers/me` | when the location changes |
 
-### Locating a delivery address
+An address saved before villages were required is left alone until the
+customer changes it. Filling in a `placeId` for an old names-only row is not
+treated as a move.
 
-`/api/geo/locate` turns the district chosen at checkout into coordinates. It
-strips the kind suffix first, because the checkout stores names as "Kampala
-(City)" and "Mityana (Municipality)".
+Orders copy the whole chain into indexed columns (`county`, `sub_county`,
+`parish`, `village`, `place_id`, beside `region` and `district`), so "which
+parishes ordered this week" needs no JSON. `?q=` on `/api/admin/orders` matches
+those place names as well as reference, phone and name.
 
-It tries two sources:
+### "Use my location"
 
-1. the seeded boundary data, which gives a real centroid, a bounding box and a
-   real outline
-2. `api/data/geo/town-centres.json`, a table of approximate district
-   headquarters coordinates for the districts the ADM2 layer omits
+`/api/geo/reverse` tests the pin against district outlines, then that
+district's sub-counties, then that sub-county's parishes
+(`lib/geoOutlines.ts`; the ray-casting test is in `lib/geoReverse.ts`). The
+answer is the deepest unit that contains the pin, usually a parish, with the
+units below it in `next` for the customer to choose from. Villages have no
+published outlines, so the village is always the customer's choice.
 
-The response says which one was used, in `source` and `precision`:
+A pin outside every outline (open water, across a border) is a 404 with
+`fallback: 'manual'`. The outlines are simplified for the web, so a pin within a
+few metres of a border can land on either side; the customer sees the result
+and can change it.
 
-| source | precision | hasOutline | meaning |
-| --- | --- | --- | --- |
-| `boundary` | `district-centroid` | true | real centroid, real outline |
-| `town-centre` | `town-centre` | false | approximate town coordinates |
-
-**The free-text street address is not geocoded.** A pin on this map marks the
-district or town centre, not the doorstep, and the map draws a dashed radius and
-says so in the caption rather than implying a precision the data does not have.
-Geocoding the address needs a service such as Nominatim, which means sending the
-customer address to a third party; that is a product and privacy decision rather
-than a code one.
+The pin itself is stored in `shippingAddress` (`lat`, `lng`, `accuracyM`) and
+shown to staff as a link. **The street address is not geocoded.** That would
+mean sending it to a third party, which is a product and privacy decision
+rather than a code one.
 
 ### Payment channels
 

@@ -86,14 +86,19 @@ export async function GET(request: Request) {
   if (toDate) filters.push(lte(orders.createdAt, toDate));
 
   if (q && q.trim()) {
-    // LIKE rather than =, so a partial phone number or a fragment of a name
-    // still finds the order. Scoped to the indexed columns.
+    // A fragment of a reference, phone or name still finds the order, and so
+    // does a place name: "which baskets went to Bukesa" is a question staff ask.
     const needle = `%${q.trim().replace(/[%_]/g, '')}%`;
+    const place = `%${q.trim().replace(/[%_]/g, '').toLowerCase()}%`;
     filters.push(
       or(
         like(orders.reference, needle),
         like(orders.phone, needle),
         like(orders.customerName, needle),
+        sql`lower(${orders.village}) like ${place}`,
+        sql`lower(${orders.parish}) like ${place}`,
+        sql`lower(${orders.subCounty}) like ${place}`,
+        sql`lower(${orders.district}) like ${place}`,
       )!,
     );
   }
@@ -188,6 +193,11 @@ export async function GET(request: Request) {
       phone: row.phone,
       region: row.region,
       district: row.district,
+      county: row.county,
+      subCounty: row.subCounty,
+      parish: row.parish,
+      village: row.village,
+      placeId: row.placeId,
       total: row.total,
       currency: row.currency,
       // Postgres returns count()/sum() as strings; the client does arithmetic.

@@ -22,6 +22,8 @@ const customer = {
   passwordHash: 'must-not-leak',
   region: 'Central',
   district: null,
+  county: null,
+  placeId: null,
   subCounty: null,
   parish: null,
   village: null,
@@ -81,9 +83,11 @@ describe('customer security helpers', () => {
       email: null,
       region: 'Central',
       district: null,
+      county: null,
       subCounty: null,
       parish: null,
       village: null,
+      placeId: null,
       address: 'Market Street',
     });
     expect(JSON.stringify(dto)).not.toContain('passwordHash');

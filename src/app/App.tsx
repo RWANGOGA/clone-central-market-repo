@@ -232,12 +232,16 @@ function AppShell() {
         phone: customerData.phone.trim(),
         region: customerData.region,
         district: customerData.district || undefined,
+        county: customerData.county || undefined,
         subCounty: customerData.subCounty || undefined,
         parish: customerData.parish || undefined,
         village: customerData.village || undefined,
+        // The village's register id. The server reads the whole chain from it
+        // and refuses names that disagree.
+        placeId: customerData.placeId || undefined,
         address: customerData.address.trim(),
         // Only carried when the buyer actually used their current location; the
-        // delivery is still routed on the validated region and district above.
+        // delivery is still routed on the validated chain above.
         lat: customerData.lat,
         lng: customerData.lng,
         accuracyM: customerData.accuracyM,
@@ -340,6 +344,11 @@ function AppShell() {
                 onBack={() => navigate('/basket')}
                 onMenuClick={openMenu}
                 onProceedToPayment={handleProceedToPayment}
+                onPickOnMap={(draft) => {
+                  // Keep what was typed, then come back to it from the map.
+                  setCustomerInfo(draft);
+                  navigate('/map');
+                }}
                 errorMessage={purchaseError}
               />
               )
@@ -403,12 +412,21 @@ function AppShell() {
             element={
               <MapPage
                 cartCount={cartCount}
-                initialDistrict={customerInfo.district}
+                initialPlaceId={customerInfo.placeId || null}
                 onBack={() => navigate('/')}
                 onMenuClick={openMenu}
                 onCartClick={() => navigate('/basket')}
-                onUseAsDeliveryPlace={(name) => {
-                  setCustomerInfo({ ...customerInfo, district: name });
+                onUseAsDeliveryPlace={(place) => {
+                  // A village picked on the map replaces the whole chain, and
+                  // any GPS pin from before, since it may be somewhere else.
+                  setCustomerInfo({
+                    ...customerInfo,
+                    ...place,
+                    lat: undefined,
+                    lng: undefined,
+                    accuracyM: undefined,
+                    locationSource: undefined,
+                  });
                   navigate('/checkout');
                 }}
               />

@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import svgPaths from "../imports/svg-toln6of0ig";
 import { Input } from './ui/input';
-import GeoCascade from './GeoCascade';
+import LocationPicker, { isVillageChosen, type LocationValue } from './LocationPicker';
 import { isValidUgandanPhone, normalizeUgandanPhone } from '../lib/uganda';
-import { fetchHierarchy, validateSelection, reverseGeocode, type GeoNode } from '../lib/geoApi';
+import { reverseGeocode, LEVEL_LABEL } from '../lib/geoApi';
 import { fetchCustomerAddresses, type CustomerAddress } from '../lib/customerApi';
 import ScreenHeader from './shared/ScreenHeader';
 
@@ -15,24 +15,27 @@ interface CheckoutPageProps {
   onBack: () => void;
   onMenuClick: () => void;
   onProceedToPayment: (customerInfo: CustomerInfo) => void;
+  /** Opens the coverage map to choose the village there. */
+  onPickOnMap?: (draft: CustomerInfo) => void;
   /** The last failure from placing the order, shown above the button so a
    *  refused checkout is never silent. */
   errorMessage?: string | null;
 }
 
 /**
- * The full administrative chain. Sub-county, parish and village are carried
- * through so a delivery can be as precise as the data allows, even though only
- * region and district are populated today.
+ * The full administrative chain, region to village. `placeId` is the
+ * village's register id; the server reads the chain from it.
  */
 interface CustomerInfo {
   fullName: string;
   phone: string;
   region: string;
   district: string;
+  county: string;
   subCounty: string;
   parish: string;
   village: string;
+  placeId: string;
   address: string;
   /** Optional pin from "use my current location". */
   lat?: number;
@@ -41,9 +44,8 @@ interface CustomerInfo {
   locationSource?: 'gps' | 'manual';
 }
 
-export default function CheckoutPage({ cartCount, customerInfo, signedIn = false, onBack, onMenuClick, onProceedToPayment, errorMessage = null }: CheckoutPageProps) {
+export default function CheckoutPage({ cartCount, customerInfo, signedIn = false, onBack, onMenuClick, onProceedToPayment, onPickOnMap, errorMessage = null }: CheckoutPageProps) {
   const [formData, setFormData] = useState<CustomerInfo>(customerInfo);
-  const [hierarchy, setHierarchy] = useState<GeoNode[] | null>(null);
   const [geoError, setGeoError] = useState<string | null>(null);
   const [phoneTouched, setPhoneTouched] = useState(false);
   const [savedAddresses, setSavedAddresses] = useState<CustomerAddress[]>([]);
@@ -77,56 +79,24 @@ export default function CheckoutPage({ cartCount, customerInfo, signedIn = false
     };
   }, [signedIn]);
 
-  // The cascade is driven by the same hierarchy the server validates against,
-  // so anything selectable here is guaranteed to be accepted there.
-  useEffect(() => {
-    const controller = new AbortController();
-
-    fetchHierarchy(controller.signal)
-      .then((result) => {
-        if (controller.signal.aborted) return;
-        if (!result) {
-          setGeoError(
-            'Could not load the delivery areas. Check your connection, then reload the page.',
-          );
-          return;
-        }
-        setHierarchy(result.regions);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setGeoError('Could not load the administrative areas.');
-        }
-      });
-
-    return () => controller.abort();
-  }, []);
-
   const showPhoneError =
     phoneTouched && formData.phone.trim() !== '' && !isValidUgandanPhone(formData.phone);
 
-  /**
-   * Final check before the button will fire. The cascade already prevents a
-   * mismatched pair, so this catches anything that arrived pre-filled from a
-   * stored customer rather than chosen in this session.
-   */
-  const localCheck = hierarchy
-    ? validateSelection(hierarchy, {
-        region: formData.region,
-        district: formData.district,
-        subCounty: formData.subCounty,
-        parish: formData.parish,
-        village: formData.village,
-      })
-    : null;
+  const location: LocationValue = {
+    region: formData.region,
+    district: formData.district,
+    county: formData.county,
+    subCounty: formData.subCounty,
+    parish: formData.parish,
+    village: formData.village,
+    placeId: formData.placeId,
+  };
 
   const isFormValid =
     formData.fullName.trim().length > 1 &&
     isValidUgandanPhone(formData.phone) &&
-    formData.region !== '' &&
-    formData.district !== '' &&
-    formData.address.trim().length > 3 &&
-    localCheck?.ok === true;
+    isVillageChosen(location) &&
+    formData.address.trim().length > 3;
 
   const updateFormField = (field: keyof CustomerInfo, value: string) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
@@ -156,9 +126,11 @@ export default function CheckoutPage({ cartCount, customerInfo, signedIn = false
       phone: address.phone,
       region: address.region,
       district: address.district ?? '',
+      county: address.county ?? '',
       subCounty: address.subCounty ?? '',
       parish: address.parish ?? '',
       village: address.village ?? '',
+      placeId: address.placeId ?? '',
       address: address.address,
     });
     setPhoneTouched(false);
@@ -166,9 +138,10 @@ export default function CheckoutPage({ cartCount, customerInfo, signedIn = false
   };
 
   /**
-   * Ask the device for a position, then let the server say which district it is
-   * in. The result only ever fills region and district — the two levels we hold
-   * boundaries for — and never types a finer area the buyer has not confirmed.
+   * Ask the device for a position, then let the server say which parish it is
+   * in. The pin fills every level its outlines can prove, usually down to the
+   * parish; the buyer then picks the village from that parish's list. A finer
+   * level is never typed in for them.
    */
   const useCurrentLocation = () => {
     if (locateState === 'locating') return;
@@ -184,16 +157,16 @@ export default function CheckoutPage({ cartCount, customerInfo, signedIn = false
       async (position) => {
         const { latitude, longitude, accuracy } = position.coords;
         const result = await reverseGeocode(latitude, longitude);
-        if (result.state === 'found' && result.region) {
+        if (result.state === 'found') {
           setFormData((prev) => ({
             ...prev,
-            region: result.region as string,
-            district: result.district,
-            // The outline only proves the district; clear anything finer so a
-            // stale sub-county is not carried under a new location.
-            subCounty: '',
-            parish: '',
+            region: result.chain.region ?? '',
+            district: result.chain.district ?? '',
+            county: result.chain.county ?? '',
+            subCounty: result.chain.subCounty ?? '',
+            parish: result.chain.parish ?? '',
             village: '',
+            placeId: result.placeId,
             lat: latitude,
             lng: longitude,
             accuracyM: Number.isFinite(accuracy) ? Math.round(accuracy) : undefined,
@@ -201,7 +174,10 @@ export default function CheckoutPage({ cartCount, customerInfo, signedIn = false
           }));
           setGeoError(null);
           setLocateState('found');
-          setLocateNote(`Located in ${result.district}, ${result.region}. Check the finer areas below.`);
+          const next = result.next[0]?.level;
+          setLocateNote(
+            `You are in ${result.label}.${next ? ` Now choose your ${LEVEL_LABEL[next].toLowerCase()} below.` : ''}`,
+          );
         } else if (result.state === 'rejected') {
           setLocateState('outside');
           setLocateNote(result.message);
@@ -319,10 +295,11 @@ export default function CheckoutPage({ cartCount, customerInfo, signedIn = false
               </div>
             </FormField>
 
-            {/* Administrative chain. GeoCascade enforces that a level can only
-                be chosen after the level above it, and clears every level below
-                whenever a parent changes. */}
+            {/* Administrative chain, region to village. The pin fills what its
+                outlines prove; LocationPicker clears every level below one that
+                changes, and the server re-checks the chain from placeId. */}
             <div className="w-full">
+              <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={useCurrentLocation}
@@ -333,8 +310,22 @@ export default function CheckoutPage({ cartCount, customerInfo, signedIn = false
                   <path strokeLinecap="round" strokeLinejoin="round" d="M12 21s-6-5.2-6-9.9A6 6 0 1 1 18 11.1C18 15.8 12 21 12 21Z" />
                   <circle cx="12" cy="11" r="2.2" />
                 </svg>
-                {locateState === 'locating' ? 'Finding you…' : 'Use my current location'}
+                {locateState === 'locating' ? 'Finding you…' : 'Use my location'}
               </button>
+              {onPickOnMap && (
+                <button
+                  type="button"
+                  onClick={() => onPickOnMap(formData)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-[13px] font-medium text-black hover:border-brand"
+                >
+                  <svg className="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                    <path strokeLinejoin="round" d="m3 6 6-2 6 2 6-2v14l-6 2-6-2-6 2V6Z" />
+                    <path d="M9 4v14M15 6v14" />
+                  </svg>
+                  Pick on the map
+                </button>
+              )}
+              </div>
               {locateNote && (
                 <p
                   role="status"
@@ -358,24 +349,29 @@ export default function CheckoutPage({ cartCount, customerInfo, signedIn = false
               )}
             </div>
 
-            <GeoCascade
-              hierarchy={hierarchy}
-              value={{
-                region: formData.region,
-                district: formData.district,
-                subCounty: formData.subCounty,
-                parish: formData.parish,
-                village: formData.village,
-              }}
-              onChange={(next) => {
-                // A hand-picked area supersedes any pin from "current location",
-                // so drop the stored point rather than keep a mismatched pair.
-                setFormData((prev) => ({ ...prev, ...next, lat: undefined, lng: undefined, accuracyM: undefined, locationSource: undefined }));
-                setGeoError(null);
-                setLocateState('idle');
-                setLocateNote(null);
-              }}
+            <LocationPicker
+              value={location}
+              requireVillage
               error={geoError}
+              onChange={(next) => {
+                setFormData((prev) => {
+                  // Narrowing the GPS match (choosing the village inside it)
+                  // keeps the pin. Moving to another place drops it, so a pin
+                  // and a chain that disagree are never sent together.
+                  const keepsPin =
+                    prev.locationSource === 'gps' &&
+                    next.parish !== '' &&
+                    next.parish === prev.parish &&
+                    next.subCounty === prev.subCounty &&
+                    next.district === prev.district;
+                  return {
+                    ...prev,
+                    ...next,
+                    ...(keepsPin ? {} : { lat: undefined, lng: undefined, accuracyM: undefined, locationSource: undefined }),
+                  };
+                });
+                setGeoError(null);
+              }}
             />
 
             {/* Delivery address */}

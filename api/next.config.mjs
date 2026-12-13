@@ -22,6 +22,11 @@ const nextConfig = {
   reactStrictMode: true,
   ...(standalone ? { output: 'standalone' } : {}),
   outputFileTracingRoot: apiDir,
+  // lib/gazetteer.ts and lib/geoOutlines.ts read these at runtime; the Docker
+  // standalone image only carries files the tracer was told about.
+  outputFileTracingIncludes: {
+    '/api/**': ['./data/geo/uganda/**'],
+  },
 };
 
 export default nextConfig;

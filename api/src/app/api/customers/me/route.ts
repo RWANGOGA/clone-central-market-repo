@@ -21,15 +21,23 @@ const profilePatchSchema = z.object({
   email: z.union([z.string().trim().toLowerCase().email().max(254), z.literal(''), z.null()]).optional(),
   region: z.string().trim().min(1).max(100).optional(),
   district: z.string().trim().max(100).nullable().optional(),
+  county: z.string().trim().max(100).nullable().optional(),
   subCounty: z.string().trim().max(100).nullable().optional(),
   parish: z.string().trim().max(100).nullable().optional(),
   village: z.string().trim().max(100).nullable().optional(),
+  /** Gazetteer id of the deepest unit chosen; wins over the names when sent. */
+  placeId: z.string().trim().max(200).nullable().optional(),
   address: z.string().trim().min(3).max(500).optional(),
   /** Required only when the phone (sign-in id) or email changes. */
   currentPassword: z.string().min(1).max(100).optional(),
 }).strict();
 
-const LOCATION_KEYS = ['region', 'district', 'subCounty', 'parish', 'village'] as const;
+/**
+ * placeId is not in this list on purpose: the form fills it in for an old
+ * names-only address the moment it opens, and that alone is not the customer
+ * moving. A change of any name is.
+ */
+const LOCATION_KEYS = ['region', 'district', 'county', 'subCounty', 'parish', 'village'] as const;
 
 /**
  * Names what the client got wrong.
@@ -125,7 +133,7 @@ export async function PATCH(request: Request) {
    * Rows written before the region/district tables existed hold names the
    * guard rejects, so re-validating an untouched address would lock a shopper
    * out of saving their own name. Their stored location stays exactly as it is
-   * until they change it, and then it has to be real.
+   * until they change it, and then it has to be real and reach the village.
    */
   const locationTouched = LOCATION_KEYS.some(
     (key) => updates[key] !== undefined && (updates[key] ?? '') !== (customer[key] ?? ''),
@@ -135,10 +143,14 @@ export async function PATCH(request: Request) {
     const location = await checkLocation({
       region: updates.region ?? customer.region,
       district: updates.district === undefined ? customer.district : updates.district,
+      county: updates.county === undefined ? customer.county : updates.county,
       subCounty: updates.subCounty === undefined ? customer.subCounty : updates.subCounty,
       parish: updates.parish === undefined ? customer.parish : updates.parish,
       village: updates.village === undefined ? customer.village : updates.village,
-    });
+      // Only an id sent with this edit counts. The stored one described the
+      // old place and would contradict the new names.
+      placeId: updates.placeId ?? null,
+    }, { requireVillage: true });
     if (!location.ok) {
       return json({ error: location.message, conflict: { level: location.level } }, { status: 422 });
     }

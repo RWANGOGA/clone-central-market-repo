@@ -242,7 +242,7 @@ export default function OrderQueue({
             }}
             options={[{ value: '', label: 'All' }, ...ORDER_STATUSES.map((value) => ({ value, label: STATUS_LABEL[value] }))]}
           />
-          <SearchInput value={query} onChange={setQuery} placeholder="Reference, name or phone" />
+          <SearchInput value={query} onChange={setQuery} placeholder="Reference, name, phone or place" />
         </div>
         <div className="flex items-center gap-3">
           {meta && meta.regions.length > 1 && (
@@ -314,7 +314,7 @@ export default function OrderQueue({
                     <Td>
                       <span className="block font-medium">{order.customerName ?? 'Unknown customer'}</span>
                       <span className="block text-[12px] text-muted-foreground">
-                        {[order.district, order.region?.replace(' Region', '')].filter(Boolean).join(', ')}
+                        {[order.village, order.parish, order.district ?? order.region?.replace(' Region', '')].filter(Boolean).join(', ')}
                       </span>
                     </Td>
                     <Td className="hidden text-[12.5px] text-muted-foreground lg:table-cell">
@@ -422,7 +422,7 @@ function OrderDetailView({
             <a href={`tel:${order.phone ?? ''}`} className="tabular-nums text-ink hover:underline">
               {order.phone ?? 'no phone'}
             </a>
-            {address && ` · ${[address.address, address.district, address.region].filter(Boolean).join(', ')}`}
+            {address && ` · ${[address.village, address.district].filter(Boolean).join(', ')}`}
           </p>
           <p className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px] text-muted-foreground">
             <Badge tone={STATUS_TONE[order.status]}>{STATUS_LABEL[order.status]}</Badge>
@@ -547,6 +547,8 @@ function OrderDetailView({
         </div>
 
         <div className="space-y-5">
+          {address && <DeliveryPlace address={address} />}
+
           <Panel title="Money">
             <dl className="space-y-1 text-[13px]">
               <Sum label="Received" value={order.money.paid > 0 ? formatUgx(order.money.paid) : '—'} />
@@ -821,6 +823,47 @@ function DelivererCard({
             {options.length === 0 ? 'Nobody on this market’s roster is available. Add a deliverer under People.' : 'Shown on the customer’s tracking page once named.'}
           </p>
         </>
+      )}
+    </Panel>
+  );
+}
+
+/**
+ * Where the basket goes, level by level, down to the village. Orders placed
+ * before villages were required stop at the district; that is shown as it is
+ * rather than padded.
+ */
+function DeliveryPlace({ address }: { address: NonNullable<OrderDetail['shippingAddress']> }) {
+  const rows: [string, string | null | undefined][] = [
+    ['Village', address.village],
+    ['Parish', address.parish],
+    ['Sub-county', address.subCounty],
+    ['County', address.county],
+    ['District', address.district],
+    ['Region', address.region],
+  ];
+  const pin =
+    typeof address.lat === 'number' && typeof address.lng === 'number'
+      ? `https://www.openstreetmap.org/?mlat=${address.lat}&mlon=${address.lng}#map=17/${address.lat}/${address.lng}`
+      : null;
+
+  return (
+    <Panel title="Deliver to" meta={address.village ? 'Traced to the village' : 'Placed before villages were required'}>
+      <dl className="space-y-1 text-[13px]">
+        {rows
+          .filter(([, value]) => value)
+          .map(([label, value]) => (
+            <div key={label} className="flex justify-between gap-3">
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd className={cx('text-right', label === 'Village' ? 'font-medium text-ink' : 'text-ink')}>{value}</dd>
+            </div>
+          ))}
+      </dl>
+      <p className="mt-3 border-t border-line pt-3 text-[13px] leading-5 text-ink">{address.address}</p>
+      {pin && (
+        <a href={pin} target="_blank" rel="noreferrer" className="mt-2 inline-block text-[12.5px] font-medium text-brand hover:underline">
+          Open the buyer's pin{address.accuracyM ? ` (±${Math.round(address.accuracyM)} m)` : ''} →
+        </a>
       )}
     </Panel>
   );

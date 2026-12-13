@@ -1,6 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import GeoCascade, { EMPTY_SELECTION } from './GeoCascade';
-import { fetchHierarchy, type GeoNode } from '../lib/geoApi';
+import React, { useState } from 'react';
+import LocationPicker, { EMPTY_LOCATION, isVillageChosen, type LocationValue } from './LocationPicker';
 import StatusBar from './shared/StatusBar';
 import { isValidUgandanPhone, normalizeUgandanPhone } from '../lib/uganda';
 import { apiUrl } from '../lib/apiBase';
@@ -21,17 +20,7 @@ export default function SignupPage({ onBack, onSignup, onNavigateToLogin }: Sign
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [region, setRegion] = useState('');
-  const [district, setDistrict] = useState('');
-  const [hierarchy, setHierarchy] = useState<GeoNode[] | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    fetchHierarchy(controller.signal)
-      .then((result) => setHierarchy(result?.regions ?? null))
-      .catch(() => setHierarchy(null));
-    return () => controller.abort();
-  }, []);
+  const [location, setLocation] = useState<LocationValue>(EMPTY_LOCATION);
   const [address, setAddress] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -69,6 +58,12 @@ export default function SignupPage({ onBack, onSignup, onNavigateToLogin }: Sign
       return;
     }
 
+    if (!isVillageChosen(location)) {
+      setError('Choose where you live, down to your village, so deliveries can find you.');
+      setLoading(false);
+      return;
+    }
+
     try {
       const res = await fetch(apiUrl('/api/customers/signup'), {
         method: 'POST',
@@ -78,8 +73,13 @@ export default function SignupPage({ onBack, onSignup, onNavigateToLogin }: Sign
           phone: normalizeUgandanPhone(phone),
           email: email.trim(),
           password,
-          region,
-          district: district || undefined,
+          region: location.region,
+          district: location.district || undefined,
+          county: location.county || undefined,
+          subCounty: location.subCounty || undefined,
+          parish: location.parish || undefined,
+          village: location.village || undefined,
+          placeId: location.placeId,
           address,
         }),
         credentials: 'include',
@@ -273,17 +273,9 @@ export default function SignupPage({ onBack, onSignup, onNavigateToLogin }: Sign
               )}
             </div>
 
-            {/* The same picker as checkout. A free-text district let people type
-                "Kampala City" or "Mukono Town", which the server refused with
-                a list of every district in the region. */}
-            <GeoCascade
-              hierarchy={hierarchy}
-              value={{ ...EMPTY_SELECTION, region, district }}
-              onChange={(next) => {
-                setRegion(next.region);
-                setDistrict(next.district);
-              }}
-            />
+            {/* The same picker as checkout, down to the village: every order is
+                traced to its LC1, and this is the address checkout starts from. */}
+            <LocationPicker value={location} onChange={setLocation} requireVillage />
 
             <div>
               <label htmlFor="signup-address" className="text-[12px] text-muted-foreground block mb-1 font-normal">

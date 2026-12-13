@@ -184,17 +184,17 @@ ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='at-least-10-characters' \
 ADMIN_NAME='Your Name' DATABASE_URL="$DB" npm run db:seed
 ```
 
-`db:push` creates the tables, `db:seed` loads the catalogue, the geography, the
-opening stock ledger, the promos and the staff account — the admin step is part
+`db:push` creates the tables, `db:seed` loads the catalogue, the
+opening stock ledger, the markets, the promos and the staff account — the admin step is part
 of that chain and needs the three `ADMIN_*` variables. Every seed script is
 idempotent, so re-running it is safe. It reads `DATABASE_URL` from the
 environment, not from `api/.env.local`, which is why it is passed inline.
 
 Against an empty database neither script asks anything. Verified on a scratch
-Postgres: `db:push` created 29 tables and `db:seed` loaded 9 products, 4 regions,
-196 districts, 9 stock movements, 3 promo codes and 1 staff account — the same
-contents as the development database, down to `sub_counties`, `parishes` and
-`villages` being empty, which they are everywhere so far.
+Postgres: `db:push` created 29 tables and `db:seed` loaded 9 products, 9 stock
+movements, 3 promo codes and 1 staff account. Uganda's regions down to villages
+are not seeded: the API reads them from `api/data/geo/uganda/`, which ships with
+the code (see `README.md`, "Where customers are").
 
 Demo orders come from `npm run db:backfill:orders` with the same inline
 `DATABASE_URL`, when you want the staff area to have something to process.
@@ -227,9 +227,14 @@ the routes now treat the role as authoritative, and until it has run a live
 platform account is an owner, which means it can no longer open a market.
 
 If `db:push` asks about truncating `districts` over `districts_name_region_kind_unique`,
-that drift predates this work and the answer is no — see the note in `README.md`.
-Selective `--force` is not the fix: it would drop 196 rows of geography the
-address picker validates against.
+that drift predates the location register. Nothing reads the legacy `regions` …
+`villages` tables any more, so answering yes loses nothing the app uses. Answer
+no if you want to keep those rows for reference.
+
+The village-level location work adds nullable columns only (`county`, `place_id`
+on `customers` and `customer_addresses`; `county`, `sub_county`, `parish`,
+`village`, `place_id` on `orders`) plus two indexes on `orders`. `db:push`
+applies them with no prompt.
 
 ## 4. Shop on GitHub Pages
 

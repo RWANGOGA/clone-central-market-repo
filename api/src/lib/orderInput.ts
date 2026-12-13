@@ -11,9 +11,12 @@ export const guestShippingSchema = z.object({
   address: z.string().trim().min(3).max(500),
   region: z.string().trim().min(1).max(100),
   district: z.string().trim().max(100).optional(),
+  county: z.string().trim().max(100).optional(),
   subCounty: z.string().trim().max(100).optional(),
   parish: z.string().trim().max(100).optional(),
   village: z.string().trim().max(100).optional(),
+  /** Gazetteer id of the village chosen; wins over the names when present. */
+  placeId: z.string().trim().max(200).optional(),
   /**
    * An optional pin from the browser's geolocation. It never replaces the
    * validated region/district above — the delivery is routed on those — it only

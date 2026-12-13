@@ -22,9 +22,12 @@ const addressInputSchema = z.object({
   phone: ugandanPhone,
   region: z.string().trim().min(1).max(100),
   district: z.string().trim().max(100).nullable().optional(),
+  county: z.string().trim().max(100).nullable().optional(),
   subCounty: z.string().trim().max(100).nullable().optional(),
   parish: z.string().trim().max(100).nullable().optional(),
   village: z.string().trim().max(100).nullable().optional(),
+  /** Gazetteer id of the village chosen; wins over the names when sent. */
+  placeId: z.string().trim().max(200).nullable().optional(),
   address: z.string().trim().min(3).max(500),
   isDefault: z.boolean().optional(),
 }).strict();
@@ -55,7 +58,9 @@ export async function POST(request: Request) {
   if (!parsed.success) return error(parsed.error.issues[0]?.message ?? 'Invalid address', 422);
 
   const input = parsed.data;
-  const location = await checkLocation(input);
+  // A saved address is somewhere a basket will be delivered, so it names the
+  // village like an order does.
+  const location = await checkLocation(input, { requireVillage: true });
   if (!location.ok) {
     return json({ error: location.message, conflict: { level: location.level } }, { status: 422 });
   }
@@ -82,9 +87,11 @@ export async function POST(request: Request) {
         phone: input.phone,
         region: location.region,
         district: location.district,
+        county: location.county,
         subCounty: location.subCounty,
         parish: location.parish,
         village: location.village,
+        placeId: location.placeId,
         address: input.address,
         isDefault: makeDefault,
       })

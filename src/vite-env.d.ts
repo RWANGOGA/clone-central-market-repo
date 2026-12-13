@@ -6,6 +6,13 @@
  */
 interface ImportMetaEnv {
   readonly VITE_API_BASE?: string;
+  /**
+   * Street-map tiles. Defaults to OpenStreetMap's own servers, which are fine
+   * for a demo but have a fair-use policy; point this at a paid provider (with
+   * VITE_MAP_TILES_ATTRIBUTION) before real traffic. See README, "Maps".
+   */
+  readonly VITE_MAP_TILES_URL?: string;
+  readonly VITE_MAP_TILES_ATTRIBUTION?: string;
 }
 
 interface ImportMeta {

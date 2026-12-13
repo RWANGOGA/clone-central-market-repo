@@ -101,6 +101,11 @@ const signupSchema = z.object({
     .refine((password) => !isCommonPassword(password), 'Choose a less common password.'),
   region: z.string().trim().min(1, 'Choose your region.').max(100),
   district: z.string().trim().max(100).optional(),
+  county: z.string().trim().max(100).optional(),
+  subCounty: z.string().trim().max(100).optional(),
+  parish: z.string().trim().max(100).optional(),
+  village: z.string().trim().max(100).optional(),
+  placeId: z.string().trim().max(200).optional(),
   address: z.string().trim().min(3, 'Enter a delivery address.').max(500),
 }).strict();
 
@@ -150,7 +155,12 @@ export async function POST(request: Request) {
   const location = await checkLocation({
     region: details.region,
     district: details.district ?? null,
-  });
+    county: details.county ?? null,
+    subCounty: details.subCounty ?? null,
+    parish: details.parish ?? null,
+    village: details.village ?? null,
+    placeId: details.placeId ?? null,
+  }, { requireVillage: true });
   if (!location.ok) {
     return json({ error: location.message, conflict: { level: location.level } }, { status: 422 });
   }
@@ -168,9 +178,11 @@ export async function POST(request: Request) {
         passwordHash,
         region: location.region,
         district: location.district,
+        county: location.county,
         subCounty: location.subCounty,
         parish: location.parish,
         village: location.village,
+        placeId: location.placeId,
         address: details.address,
         active: true,
       })

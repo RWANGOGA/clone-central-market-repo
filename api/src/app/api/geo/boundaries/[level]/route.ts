@@ -1,87 +1,57 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { getUnit } from '@/lib/gazetteer';
+import { OUTLINE_LAYERS, outlinesWithin, type OutlineLayer } from '@/lib/geoOutlines';
 
 /**
- * Serves Uganda boundary polygons as GeoJSON.
+ * Boundary outlines as GeoJSON, one layer at a time.
  *
- * Only Region (ADM1) and District (ADM2) have real geometry. Sub-counties,
- * parishes and villages return 404 with an explanation rather than an empty
- * FeatureCollection, because an empty collection renders as a map that fails
- * to draw and looks like a bug.
+ *   /api/geo/boundaries/regions
+ *   /api/geo/boundaries/districts?within=region:central
+ *   /api/geo/boundaries/subcounties?within=district:wakiso
+ *   /api/geo/boundaries/parishes?within=subcounty:wakiso-kira-town-council
+ *
+ * Counties, sub-counties and parishes require `within`, so the map never pulls
+ * all 10,000 parish outlines to show one district. Villages have no outlines
+ * in any published dataset; they are named places and are listed, not drawn.
  */
 
 type Ctx = { params: Promise<{ level: string }> };
 
-type FileInfo = { file: string; name: string; source: string };
+const NEEDS_PARENT = new Set<OutlineLayer>(['counties', 'subcounties', 'parishes']);
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-// this file lives at api/src/app/api/geo/boundaries/[level]/route.ts, so the
-// api/ root is six levels up.
-const geoRoot = path.resolve(here, '../../../../../../data/geo');
-
-const LEVELS: Record<string, FileInfo> = {
-  regions: {
-    file: 'regions.geojson',
-    name: 'Region',
-    source: 'geoBoundaries gbOpen UGA ADM1',
-  },
-  districts: {
-    file: 'districts.geojson',
-    name: 'District',
-    source: 'geoBoundaries gbOpen UGA ADM2',
-  },
-};
-
-const MISSING_LEVELS: Record<string, string> = {
-  subcounties:
-    'Uganda sub-county boundaries are not available as an open dataset. geoBoundaries ADM3 for Uganda returns 137 features named after districts, so it is not sub-county data. Populate sub_counties from UBOS or OpenStreetMap, then add a boundary file.',
-  parishes:
-    'Parish boundaries are not published as an open dataset. Populate the parishes table from a district registry or OpenStreetMap admin_level boundaries, then add a boundary file.',
-  villages:
-    'Village boundaries do not exist as geographic outlines. Villages are addressed by name and landmark, overseen by the Local Council 1 chairperson, so this level is list-only by nature.',
-};
-
-function fail(body: unknown, status: number) {
-  return new Response(JSON.stringify(body), {
+function fail(message: string, status: number, extra: Record<string, unknown> = {}) {
+  return new Response(JSON.stringify({ error: message, ...extra }), {
     status,
     headers: { 'content-type': 'application/json' },
   });
 }
 
-export async function GET(_request: Request, { params }: Ctx) {
-  const { level } = await params;
-  const key = String(level).toLowerCase();
+export async function GET(request: Request, { params }: Ctx) {
+  const level = String((await params).level).toLowerCase();
 
-  const missing = MISSING_LEVELS[key];
-  if (missing) return fail({ error: missing, level, geometryAvailable: false }, 404);
-
-  const info = LEVELS[key];
-  if (!info) {
-    return fail(
-      {
-        error: `Unknown level "${level}".`,
-        available: Object.keys(LEVELS),
-      },
-      400,
-    );
+  if (level === 'villages') {
+    return fail('Villages have no published outlines. They are listed under their parish instead.', 404, {
+      geometryAvailable: false,
+    });
+  }
+  if (!(level in OUTLINE_LAYERS)) {
+    return fail(`Unknown level "${level}".`, 400, { available: Object.keys(OUTLINE_LAYERS) });
   }
 
-  const file = path.join(geoRoot, info.file);
-  if (!file.startsWith(geoRoot + path.sep) || !fs.existsSync(file)) {
-    return fail({ error: `No boundary file for ${info.name}` }, 404);
+  const layer = level as OutlineLayer;
+  const withinId = new URL(request.url).searchParams.get('within');
+  const within = withinId ? getUnit(withinId) : null;
+  if (withinId && !within) return fail('No such place.', 404);
+  if (!within && NEEDS_PARENT.has(layer)) {
+    return fail(`Ask for ${layer} within a district or region, e.g. ?within=district:wakiso.`, 400);
   }
 
-  const body = fs.readFileSync(file);
+  const body = JSON.stringify(outlinesWithin(layer, within));
   return new Response(body, {
     headers: {
       'content-type': 'application/geo+json',
-      'content-length': String(body.byteLength),
-      // Boundaries change on a district reorganisation, so cache briefly and
-      // let a deploy invalidate it.
-      'cache-control': 'public, max-age=3600',
-      'x-geo-source': info.source,
-      'x-geo-level': info.name,
+      // Outlines change only when the data is rebuilt, which is a deploy.
+      'cache-control': 'public, max-age=86400',
+      'x-geo-source': 'uganda-locale (CC BY 4.0); processed UBOS boundaries',
     },
   });
 }
