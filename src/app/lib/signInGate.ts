@@ -15,6 +15,8 @@ export type SignInIntent = {
   returnTo: string;
   /** The item they were adding, added for them once they are signed in. */
   add?: { productId: number; quantity: number; name?: string };
+  /** Shown on the sign-in page, e.g. why the last session ended. */
+  note?: string;
 };
 
 export function rememberIntent(intent: SignInIntent): void {

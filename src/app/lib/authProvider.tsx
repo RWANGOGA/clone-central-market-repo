@@ -2,7 +2,8 @@ import { createContext, useContext, useState, useCallback, useEffect, useRef, ty
 import { useNavigate } from 'react-router';
 import { registerAuthHandler } from './apiAuth';
 import { fetchCustomerSession, logoutCustomer } from './customerApi';
-import { clearIntent, takeReturnPath } from './signInGate';
+import { clearIntent, rememberIntent, takeReturnPath } from './signInGate';
+import { markSignedIn, markSignedOut, tabSessionReady } from './tabSession';
 
 export interface CustomerSession {
   id: number;
@@ -95,7 +96,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false;
 
-    fetchCustomerSession()
+    // Wait until a session left by closed tabs has been ended (lib/tabSession),
+    // so a fresh visit never shows the previous person's account.
+    tabSessionReady()
+      .then(() => fetchCustomerSession())
       .then((profile) => {
         if (cancelled || !profile) return;
         setCustomerSession(profile);
@@ -121,6 +125,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     registerAuthHandler(() => {
       if (!sessionRef.current) return;
+      markSignedOut('customer');
+      // Back to the same page after signing in again, with the reason shown.
+      rememberIntent({
+        returnTo: `${window.location.pathname.replace(import.meta.env.BASE_URL.replace(/\/$/, ''), '') || '/'}`,
+        note: 'You were signed out because the session ended: 30 minutes without activity, or it was closed elsewhere. Sign in to carry on where you were.',
+      });
       setCustomerSession(null);
       setCustomerInfoState(EMPTY_INFO);
       setPurchaseError(null);
@@ -130,6 +140,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const login = useCallback((customer: CustomerSession, fallback = '/profile') => {
+    markSignedIn('customer');
     setCustomerSession(customer);
     setCustomerInfoState(infoFromSession(customer));
     navigate(takeReturnPath() ?? fallback);
@@ -140,6 +151,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // so the HttpOnly cookie stayed valid and a reload signed the customer
     // straight back in — on a shared phone, the next person was them.
     void logoutCustomer().catch(() => undefined);
+    markSignedOut('customer');
     clearIntent();
     setCustomerSession(null);
     setCustomerInfoState(EMPTY_INFO);

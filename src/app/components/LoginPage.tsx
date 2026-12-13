@@ -20,6 +20,7 @@ export default function LoginPage({ onBack, onLogin, onNavigateToSignup }: Login
   const [reason] = useState(() => {
     const intent = peekIntent();
     if (!intent) return null;
+    if (intent.note) return intent.note;
     return intent.add
       ? `Sign in to add ${intent.add.name ?? 'this item'} to your basket. You will come straight back to it. New here? Create an account below — it takes a minute.`
       : 'Sign in to continue.';

@@ -163,7 +163,10 @@ export const customerSessions = pgTable('customer_sessions', {
     .references(() => customers.id, { onDelete: 'cascade' }),
   tokenHash: text('token_hash').notNull().unique(),
   userAgent: text('user_agent'),
+  /** The absolute end: sign-in plus MAX_HOURS (lib/sessionPolicy.ts). */
   expiresAt: text('expires_at').notNull(),
+  /** Last activity by the person, not by polling; idle sessions end from here. */
+  lastSeenAt: text('last_seen_at'),
   createdAt: text('created_at')
     .notNull()
     .default(nowText),
@@ -301,7 +304,10 @@ export const adminSessions = pgTable('admin_sessions', {
     .notNull()
     .references(() => admins.id, { onDelete: 'cascade' }),
   tokenHash: text('token_hash').notNull().unique(),
+  /** The absolute end: sign-in plus MAX_HOURS (lib/sessionPolicy.ts). */
   expiresAt: text('expires_at').notNull(),
+  /** Last activity by the person, not by polling; idle sessions end from here. */
+  lastSeenAt: text('last_seen_at'),
   createdAt: text('created_at')
     .notNull()
     .default(nowText),

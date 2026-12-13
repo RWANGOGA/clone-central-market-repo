@@ -9,10 +9,12 @@ import {
   type AdminIdentity,
   type MarketRow,
   type StaffNotice,
+  onStaffSessionEnded,
 } from '../lib/adminApi';
 import { listOrders } from '../lib/orderApi';
 import { getActiveMarket, setActiveMarket } from '../lib/activeMarket';
 import AdminGate from './AdminGate';
+import { markSignedIn, markSignedOut, tabSessionReady } from '../lib/tabSession';
 import AdminSidebar from './admin/AdminSidebar';
 import AdminMenu from './admin/AdminMenu';
 import OrderQueue from './OrderQueue';
@@ -42,14 +44,36 @@ export default function AdminPage({ onClose }: { onClose?: () => void }) {
 
   useEffect(() => {
     let cancelled = false;
-    currentAdmin().then((result) => {
-      if (cancelled) return;
-      if (result) setAdmin(result);
-      setChecking(false);
-    });
+    // A session left by closed tabs is ended before anyone is shown as signed in.
+    tabSessionReady()
+      .then(() => currentAdmin())
+      .then((result) => {
+        if (cancelled) return;
+        if (result) {
+          markSignedIn('staff');
+          setAdmin(result);
+        }
+        setChecking(false);
+      });
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  // Any staff call answered 401, or the live feed closed: the session is over.
+  useEffect(() => {
+    onStaffSessionEnded(() => {
+      markSignedOut('staff');
+      setAdmin((current) => {
+        if (current) {
+          setSignedOutReason(
+            'You were signed out after 30 minutes without activity, or because the session was closed elsewhere. Sign in again to carry on.',
+          );
+        }
+        return null;
+      });
+    });
+    return () => onStaffSessionEnded(null);
   }, []);
 
   if (checking) {
@@ -65,6 +89,7 @@ export default function AdminPage({ onClose }: { onClose?: () => void }) {
       <AdminGate
         notice={signedOutReason}
         onSignedIn={(next) => {
+          markSignedIn('staff');
           setSignedOutReason(null);
           setAdmin(next);
         }}
@@ -77,6 +102,7 @@ export default function AdminPage({ onClose }: { onClose?: () => void }) {
       admin={admin}
       onSignOut={async (reason) => {
         if (!reason) await signOut();
+        markSignedOut('staff');
         setSignedOutReason(reason ?? null);
         setAdmin(null);
       }}

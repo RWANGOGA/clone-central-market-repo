@@ -1,4 +1,5 @@
 import { requireAdmin } from '@/lib/catalogue';
+import { authenticate } from '@/lib/adminAuth';
 import { error } from '@/lib/http';
 import { marketFeedFilter, subscribe, type OrderEvent } from '@/lib/orderEvents';
 
@@ -51,8 +52,18 @@ export async function GET(request: Request) {
         marketFeedFilter(admin),
       );
 
-      const heartbeat = setInterval(() => {
+      // The session is re-checked on every heartbeat. A stream opened once used
+      // to outlive the session it was opened with: sign out, or go idle, and
+      // the order feed kept flowing to that screen. The check is passive, so
+      // an open feed never counts as the person being present.
+      const heartbeat = setInterval(async () => {
         if (closed) return;
+        const still = await authenticate(request, { passive: true }).catch(() => null);
+        if (!still) {
+          send(`event: signed-out\ndata: {}\n\n`);
+          stop();
+          return;
+        }
         send(`: heartbeat ${Date.now()}\n\n`);
       }, HEARTBEAT_MS);
 

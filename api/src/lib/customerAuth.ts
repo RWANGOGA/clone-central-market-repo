@@ -1,9 +1,9 @@
 import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { hashPassword as hashEncodedPassword, hashToken as hashOpaqueToken, verifyPassword } from '@/lib/password';
+import { sessionDeadline } from './sessionPolicy';
 import { cookieAttributes } from '@/lib/webOrigins';
 
-const SESSION_HOURS = 24 * 7;
 const LEGACY_SALT = Buffer.alloc(16);
 const KEY_LENGTH = 64;
 const scrypt = promisify(scryptCallback) as (
@@ -102,8 +102,14 @@ export function readCookie(cookieHeader: string | null, name: string): string | 
   }
 }
 
-export function sessionCookie(token: string, expiresAt: string): string {
-  return `mk_customer_session=${encodeURIComponent(token)}; Path=/; HttpOnly; ${cookieAttributes()}; Expires=${new Date(expiresAt).toUTCString()}`;
+/**
+ * No Expires and no Max-Age: a browser-session cookie, discarded when the
+ * browser closes. The server-side deadline and idle rule (lib/sessionPolicy.ts)
+ * bound it when the browser does not. `expiresAt` is kept in the signature so
+ * callers do not change.
+ */
+export function sessionCookie(token: string, _expiresAt?: string): string {
+  return `mk_customer_session=${encodeURIComponent(token)}; Path=/; HttpOnly; ${cookieAttributes()}`;
 }
 
 export function clearedCookie(): string {
@@ -125,5 +131,5 @@ export function trackingCookie(token: string): string {
 }
 
 export function getSessionExpiry(): string {
-  return new Date(Date.now() + SESSION_HOURS * 3600_000).toISOString();
+  return sessionDeadline();
 }

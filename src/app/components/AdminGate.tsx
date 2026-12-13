@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { currentAdmin, signIn, type AdminIdentity } from '../lib/adminApi';
+import { tabSessionReady } from '../lib/tabSession';
 
 interface AdminGateProps {
   onSignedIn: (admin: AdminIdentity) => void;
@@ -25,7 +26,11 @@ export default function AdminGate({ onSignedIn, notice }: AdminGateProps) {
 
   useEffect(() => {
     let cancelled = false;
-    currentAdmin().then((admin) => {
+    // Ends a session left by closed tabs first (lib/tabSession), so a fresh
+    // visit to the console never opens on the previous person's account.
+    tabSessionReady()
+      .then(() => currentAdmin())
+      .then((admin) => {
       if (!cancelled && admin) signedIn.current(admin);
     });
     return () => {

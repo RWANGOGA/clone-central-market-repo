@@ -1,4 +1,4 @@
-import { and, eq, gt, lt } from 'drizzle-orm';
+import { eq, lt } from 'drizzle-orm';
 import { db } from '@/db';
 import { adminLoginAttempts, admins, adminSessions, nowText } from '@/db/schema';
 import {
@@ -9,6 +9,7 @@ import {
 } from '@/lib/adminPermissions';
 import { createSessionToken, hashToken, verifyPassword } from '@/lib/password';
 import { cookieAttributes } from '@/lib/webOrigins';
+import { judgeSession, MAX_HOURS, sessionDeadline } from '@/lib/sessionPolicy';
 
 /**
  * Admin authentication.
@@ -19,7 +20,7 @@ import { cookieAttributes } from '@/lib/webOrigins';
  */
 
 export const SESSION_COOKIE = 'mk_admin_session';
-const SESSION_HOURS = 12;
+const SESSION_HOURS = MAX_HOURS;
 
 /** Kept as API constants for the limiter in the login route. */
 const MAX_ATTEMPTS = 8;
@@ -93,12 +94,13 @@ export async function login(
   await db.update(admins).set({ lastLoginAt: nowText }).where(eq(admins.id, admin.id));
 
   const { token, tokenHash } = createSessionToken();
-  const expiresAt = new Date(Date.now() + SESSION_HOURS * 3600_000).toISOString();
+  const expiresAt = sessionDeadline();
 
   await db.insert(adminSessions).values({
     adminId: admin.id,
     tokenHash,
     expiresAt,
+    lastSeenAt: new Date().toISOString(),
     userAgent: userAgent?.slice(0, 200) ?? null,
   });
 
@@ -152,18 +154,36 @@ export async function guardAdmin(
   return { ok: true, admin };
 }
 
-export async function authenticate(request: Request): Promise<AdminIdentity | null> {
+/**
+ * The signed-in staff member, or null. A session past its deadline or idle for
+ * too long (lib/sessionPolicy.ts) is deleted on the spot.
+ *
+ * `passive` is for checks that are not the person acting, such as the live
+ * order feed re-checking itself: they can end a session but never extend it.
+ */
+export async function authenticate(
+  request: Request,
+  opts: { passive?: boolean } = {},
+): Promise<AdminIdentity | null> {
   const token = tokenFromRequest(request);
   if (!token) return null;
 
   const row = await db.query.adminSessions.findFirst({
-    where: and(
-      eq(adminSessions.tokenHash, hashToken(token)),
-      gt(adminSessions.expiresAt, nowText),
-    ),
+    where: eq(adminSessions.tokenHash, hashToken(token)),
   });
-
   if (!row) return null;
+
+  // The deadline used to be compared with the database's "YYYY-MM-DD HH:MM:SS"
+  // text against an ISO string, which kept a session alive until midnight of
+  // its expiry day. Both sides are real times now.
+  const verdict = judgeSession(row, request, new Date(), opts);
+  if (!verdict.alive) {
+    await db.delete(adminSessions).where(eq(adminSessions.id, row.id));
+    return null;
+  }
+  if (verdict.touch) {
+    await db.update(adminSessions).set({ lastSeenAt: verdict.touch }).where(eq(adminSessions.id, row.id));
+  }
 
   const admin = await db.query.admins.findFirst({ where: eq(admins.id, row.adminId) });
   if (!admin || !admin.active) return null;
@@ -186,11 +206,15 @@ export async function logout(request: Request): Promise<void> {
 
 /** Remove sessions that have expired. */
 export async function pruneSessions(): Promise<void> {
-  await db.delete(adminSessions).where(lt(adminSessions.expiresAt, nowText));
+  await db.delete(adminSessions).where(lt(adminSessions.expiresAt, new Date().toISOString()));
 }
 
-export function sessionCookie(token: string, expiresAt: string): string {
-  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; ${cookieAttributes()}; Expires=${new Date(expiresAt).toUTCString()}`;
+/**
+ * A browser-session cookie: no Expires, so closing the browser discards it.
+ * The server-side deadline and idle rule bound it when the browser does not.
+ */
+export function sessionCookie(token: string, _expiresAt?: string): string {
+  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; ${cookieAttributes()}`;
 }
 
 export function clearedCookie(): string {

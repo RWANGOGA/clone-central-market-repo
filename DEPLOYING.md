@@ -236,6 +236,11 @@ on `customers` and `customer_addresses`; `county`, `sub_county`, `parish`,
 `village`, `place_id` on `orders`) plus two indexes on `orders`. `db:push`
 applies them with no prompt.
 
+Session timeouts add one nullable column, `last_seen_at`, to `customer_sessions`
+and `admin_sessions`. Sessions created before it have no value, so they are
+judged from their sign-in time. Anyone signed in for more than 30 minutes at
+deploy time is asked to sign in once more.
+
 ## 4. Shop on GitHub Pages
 
 1. GitHub → Settings → **Pages** → Build and deployment → Source: **GitHub

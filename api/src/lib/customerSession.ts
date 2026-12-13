@@ -1,23 +1,31 @@
-import { and, eq, gt, lt } from 'drizzle-orm';
+import { and, eq, lt } from 'drizzle-orm';
 import { db } from '@/db';
 import { customerSessions, customers } from '@/db/schema';
 import { hashToken, readCustomerSessionToken } from './customerAuth';
+import { judgeSession } from './sessionPolicy';
 
+/**
+ * The signed-in customer, or null. A session past its deadline or idle for
+ * too long (lib/sessionPolicy.ts) is deleted here, so the cookie is dead from
+ * that moment even if the browser keeps sending it.
+ */
 export async function getCurrentCustomer(request: Request): Promise<typeof customers.$inferSelect | null> {
   const token = readCustomerSessionToken(request.headers.get('cookie'));
   if (!token) return null;
 
   const tokenHash = hashToken(token);
   const session = await db.query.customerSessions.findFirst({
-    where: and(eq(customerSessions.tokenHash, tokenHash), gt(customerSessions.expiresAt, new Date().toISOString())),
+    where: eq(customerSessions.tokenHash, tokenHash),
   });
+  if (!session) return null;
 
-  if (!session) {
-    await db.delete(customerSessions).where(and(
-      eq(customerSessions.tokenHash, tokenHash),
-      lt(customerSessions.expiresAt, new Date().toISOString()),
-    ));
+  const verdict = judgeSession(session, request);
+  if (!verdict.alive) {
+    await db.delete(customerSessions).where(eq(customerSessions.id, session.id));
     return null;
+  }
+  if (verdict.touch) {
+    await db.update(customerSessions).set({ lastSeenAt: verdict.touch }).where(eq(customerSessions.id, session.id));
   }
 
   const customer = await db.query.customers.findFirst({

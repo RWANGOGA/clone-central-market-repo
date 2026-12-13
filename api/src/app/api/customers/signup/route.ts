@@ -208,6 +208,7 @@ export async function POST(request: Request) {
     customerId: created.id,
     tokenHash,
     expiresAt,
+    lastSeenAt: new Date().toISOString(),
     userAgent: request.headers.get('user-agent')?.slice(0, 200) || null,
   });
 

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { listWorkers, type WorkerRow } from '../lib/adminApi';
+import { listWorkers, notifyStaffSessionEnded, type WorkerRow } from '../lib/adminApi';
 import {
   ORDER_STATUSES,
   assignDeliverer,
@@ -165,11 +165,15 @@ export default function OrderQueue({
   loadRef.current = load;
 
   useEffect(() => {
-    const unsubscribe = subscribeToOrders((event) => {
-      setFresh((current) => [event.reference, ...current].slice(0, 8));
-      window.setTimeout(() => setFresh((current) => current.filter((ref) => ref !== event.reference)), 8000);
-      loadRef.current();
-    }, setLive);
+    const unsubscribe = subscribeToOrders(
+      (event) => {
+        setFresh((current) => [event.reference, ...current].slice(0, 8));
+        window.setTimeout(() => setFresh((current) => current.filter((ref) => ref !== event.reference)), 8000);
+        loadRef.current();
+      },
+      setLive,
+      notifyStaffSessionEnded,
+    );
     const poll = window.setInterval(() => loadRef.current(), 30_000);
     return () => {
       unsubscribe();

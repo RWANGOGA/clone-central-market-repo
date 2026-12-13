@@ -71,6 +71,20 @@ export type ProductDraft = {
 
 type Result<T> = { ok: true; data: T } | { ok: false; error: string; status: number } | null;
 
+/**
+ * Called when the server says the staff session is gone (idle too long, past
+ * its deadline, or signed out elsewhere). The console registers one handler
+ * that returns to the sign-in screen with the reason; without it, each panel
+ * showed its own "Session expired." and the shell stayed on screen.
+ */
+let sessionEnded: (() => void) | null = null;
+export function onStaffSessionEnded(handler: (() => void) | null) {
+  sessionEnded = handler;
+}
+export function notifyStaffSessionEnded() {
+  sessionEnded?.();
+}
+
 /** Sends a request to the staff API and hands back the body untouched. */
 async function request(path: string, init?: RequestInit) {
   try {
@@ -84,7 +98,11 @@ async function request(path: string, init?: RequestInit) {
       headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
     });
 
-    if (response.status === 401) return { ok: false as const, error: 'Session expired.', status: 401 };
+    if (response.status === 401) {
+      // A wrong password at sign-in is a 401 too, and is not a session ending.
+      if (!path.startsWith('/login')) sessionEnded?.();
+      return { ok: false as const, error: 'Session expired.', status: 401 };
+    }
 
     const body = await response.json().catch(() => null);
     if (!response.ok) {

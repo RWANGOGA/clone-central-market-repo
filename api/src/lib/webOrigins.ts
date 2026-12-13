@@ -57,7 +57,8 @@ export function preflightResponse(origin: string | null): Response | null {
     headers: {
       ...cors,
       'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
-      'Access-Control-Allow-Headers': 'content-type',
+      // x-mk-idle: seconds since the person last acted (lib/sessionPolicy.ts).
+      'Access-Control-Allow-Headers': 'content-type, x-mk-idle',
       'Access-Control-Max-Age': '600',
     },
   });

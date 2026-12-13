@@ -1,5 +1,6 @@
 import { apiUrl } from './apiBase';
 import { withActiveMarket } from './activeMarket';
+import { notifyStaffSessionEnded } from './adminApi';
 
 const BASE = apiUrl('/api/admin');
 
@@ -182,7 +183,10 @@ async function call<T>(path: string, init?: RequestInit): Promise<Result<T>> {
       headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
     });
 
-    if (response.status === 401) return { ok: false, error: 'Session expired.', status: 401 };
+    if (response.status === 401) {
+      notifyStaffSessionEnded();
+      return { ok: false, error: 'Session expired.', status: 401 };
+    }
 
     const body = await response.json().catch(() => null);
     if (!response.ok) {
@@ -323,6 +327,8 @@ export type LiveOrderEvent = {
 export function subscribeToOrders(
   onEvent: (event: LiveOrderEvent) => void,
   onStatus?: (connected: boolean) => void,
+  /** The server closed the feed because the staff session ended. */
+  onSignedOut?: () => void,
 ): () => void {
   let source: EventSource | null = null;
   let closed = false;
@@ -338,6 +344,14 @@ export function subscribeToOrders(
       } catch {
         // A malformed frame should not tear down the subscription.
       }
+    });
+
+    source.addEventListener('signed-out', () => {
+      // Without this the browser would reconnect every 3 seconds and be refused.
+      source?.close();
+      source = null;
+      onStatus?.(false);
+      onSignedOut?.();
     });
 
     source.onerror = () => onStatus?.(false);

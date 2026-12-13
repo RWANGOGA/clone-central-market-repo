@@ -72,6 +72,38 @@ Tapping "add" while signed out opens sign-in with a short note; after signing in
 (or creating an account) the shopper is returned to where they were with the
 item already in their basket.
 
+## When a sign-in ends
+
+Customer and staff sessions end at the first of these:
+
+| What happens | When the session ends |
+|---|---|
+| The last tab of the shop (or the console) is closed | On the next visit: any session left behind is ended before anything is shown |
+| The browser is closed | Then: the cookies carry no expiry date, so the browser discards them |
+| Nobody touches the page | After 30 minutes without a tap, key or scroll |
+| However active the person is | 12 hours after signing in |
+
+A reload, or a second tab opened while another is still open, keeps the session.
+
+Closing a tab cannot be detected reliably, so it is handled on the next visit.
+`src/app/lib/tabSession.ts` keeps a marker in `sessionStorage`, which dies with
+its tab, and asks any other open tab over a `BroadcastChannel`. When no tab
+answers, the visit is a fresh one and the previous session is ended on the
+server.
+
+The idle rule is enforced by the server (`api/src/lib/sessionPolicy.ts`), so it
+holds even if the browser restores old cookies. Background polling (the order
+desk, notifications, stock counts) does not count as activity. Once the person
+has been idle for a minute, the shop sends `x-mk-idle: <seconds>` with each API
+call, and the server credits activity only up to that point. An abandoned
+console therefore still times out while it keeps polling. A returning person
+cannot revive an idle session with a tap; they sign in again and land back on
+the page they were on. The live order feed re-checks the session on every
+heartbeat and closes when it ends.
+
+To change the limits, edit `IDLE_MINUTES` and `MAX_HOURS` in
+`api/src/lib/sessionPolicy.ts`.
+
 ## Deploying it
 
 The shop is a static bundle and the API is a server, so they host separately:
