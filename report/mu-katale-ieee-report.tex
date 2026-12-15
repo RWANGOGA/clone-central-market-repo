@@ -46,7 +46,7 @@ December 2026}}
 \end{center}
 
 \begin{abstract}
-Uganda's fresh-produce economy still runs through a fragmented chain of physical market visits, telephone calls, and informal middlemen. Buyers cannot see availability or unit prices before committing, while markets keep stock, orders, and payments in memory, on paper, or in message threads. This report describes \project{Mu Katale} (Luganda: \emph{``in the market''}), a production-deployed platform that interlinks Uganda's central markets into one network and administers booking centrally instead of leaving each vendor to answer their own orders. The system is a two-tier web platform: a mobile-first React single-page application for buyers and a role-scoped staff console, and an independent Next.js/PostgreSQL data-and-money API. Its distinguishing property is operational integrity: stock is an append-only ledger with a cached total, an order moves through a server-enforced fulfilment state machine, payments sit on a separate money axis, prices carry history, every staff write is audited, and every delivery address is validated from region down to village across 84,610 registered administrative units. Access is a two-axis boundary of role and market, enforced in the API on every request. The platform is live on free-tier infrastructure---GitHub Pages, Render, and Neon---behind continuous integration and a deep security review process. We present the architecture, domain model, core workflows, security model, deployment topology, verification results, and the commercial and operational case for investors, including an explicit account of current limitations and the next engineering milestones.
+Uganda's fresh-produce economy still runs through a fragmented chain of physical market visits, telephone calls, and informal middlemen. Buyers cannot see availability or unit prices before committing, while markets keep stock, orders, and payments in memory, on paper, or in message threads. This report describes \project{Mu Katale} (Luganda: \emph{``in the market''}), a production-deployed platform that interlinks Uganda's central markets into one network and administers booking centrally instead of leaving each vendor to answer their own orders. The system is a two-tier web platform: a mobile-first React single-page application for buyers and a role-scoped staff console, and an independent Next.js/PostgreSQL data-and-money API. Its distinguishing property is operational integrity: stock is an append-only ledger with a cached total, an order moves through a server-enforced fulfilment state machine, payments sit on a separate money axis, prices carry history, every staff write is audited, and every delivery address is validated from region down to village across 84,610 registered administrative units. Access is a two-axis boundary of role and market, enforced in the API on every request. The platform is live on free-tier infrastructure---GitHub Pages, Render, and Neon---behind continuous integration and a documented security review. We present the architecture, domain model, core workflows, security model, deployment topology, verification results, and the commercial and operational case for investors, including an explicit account of current limitations and the next engineering milestones.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -127,15 +127,17 @@ This split buys three things. First, the storefront can be hosted on a global st
 \node[tier, fit=(db)(geo)(assets), label={[font=\scriptsize\bfseries]above:Data tier (Neon + process memory)}] (data) {};
 
 % External
-\node[box, fill=gray!8, text width=2.6cm] (ext) at (5.4,-3.1) {\textbf{External services}\\OpenStreetMap / Esri tiles\\payment gateway (planned)};
+\node[box, fill=gray!8, text width=2.6cm] (tiles) at (0,-3.1) {\textbf{Map tiles}\\OpenStreetMap, Esri};
+\node[box, fill=gray!8, text width=2.6cm] (ext) at (5.4,-3.1) {\textbf{Payment gateway}\\mobile money (planned)};
 
 \draw[ar] (client.east|-shop) -- node[above,font=\scriptsize]{HTTPS/JSON} (api.west|-shop);
 \draw[ar] (client.east|-staff) -- node[below,font=\scriptsize]{SSE + polling} (api.west|-staff);
 \draw[ar] (api.east|-db) -- node[above,font=\scriptsize]{SQL/TLS} (data.west|-db);
-\draw[dar] (api.south) -- node[right,font=\scriptsize]{tiles} (ext.north);
+\draw[dar] (client.south) -- node[right,font=\scriptsize]{tiles} (tiles.north);
+\draw[dar] (api.south) -- node[right,font=\scriptsize]{webhook} (ext.north);
 \draw[dar] (api.east|-assets) -- (data.west|-assets);
 \end{tikzpicture}
-\caption{System architecture. The static front end and the API are independently deployable. Buyers use public routes; staff use a guarded surface where authorisation lives. The API owns all business invariants, and the database is never reachable from the browser.}
+\caption{System architecture. The static front end and the API are independently deployable. Buyers use public routes; staff use a guarded surface where authorisation lives. The API owns all business invariants, and the database is never reachable from the browser. Map tiles are fetched by the browser directly; the API never sees them.}
 \label{fig:arch}
 \end{figure*}
 
@@ -254,7 +256,7 @@ Fig.~\ref{fig:journey} traces the buyer's path, and Fig.~\ref{fig:shop} shows th
 
 \begin{figure}[!t]
 \centering
-\includegraphics[width=0.62\columnwidth]{fig-shop.jpg}
+\includegraphics[width=0.52\columnwidth]{fig-shop.jpg}
 \caption{The storefront running on a phone against the current API. Prices are shown in Ugandan shillings beside each product, and the stock badge is read from the same ledger staff adjust. The catalogue is public; the basket and checkout are not.}
 \label{fig:shop}
 \end{figure}
@@ -268,7 +270,7 @@ Order creation is the most safety-critical operation in the system. It runs insi
   \item stock is drawn down through the ledger with reason \code{sale}; a shortfall raises a conflict naming the product;
   \item the order, its line snapshots, and an opening status event are inserted, and the cart is marked converted.
 \end{enumerate}
-After commit, a best-effort inbox notification is sent, but it can never fail the order. Guests receive a hashed tracking capability scoped to \code{/api}; registered customers are identified by their session.
+After commit, a best-effort inbox notification is sent, but it can never fail the order. There are no guest orders: every order belongs to the signed-in customer who placed it, and only that customer or the market's own staff can read it.
 
 \subsection{Fulfilment state machine}
 Fig.~\ref{fig:states} shows the fulfilment axis. A payment does not advance an order; money and goods are deliberately separate. The addition of \code{confirmed} was driven by user testing: buyers wanted evidence that a person at the market had actually looked at the order before packing. Because there is no edge from \code{pending} to \code{processing}, no order can be prepared without an explicit acceptance, and a rejected line is always caught before goods leave the stall.
@@ -350,24 +352,32 @@ Fig.~\ref{fig:ledger} shows the inventory model. \code{products.stock} is a cach
 \end{figure}
 
 \subsection{Location: region to village}
-Uganda has no useful postal-code layer for last-mile delivery. The platform instead ships the national administrative register and validates every stored address against it. Fig.~\ref{fig:geo} shows the hierarchy and its scale. A customer can search for a place, walk the hierarchy step by step, share a GPS position that is reverse-geocoded to a parish, or pick on the coverage map (Fig.~\ref{fig:map}). Villages have no published boundaries, so a village is never guessed: the customer chooses it from the parish's list.
+Uganda has no useful postal-code layer for last-mile delivery. The platform instead ships the national administrative register and validates every stored address against it. Table~\ref{tab:geo} shows the hierarchy, its scale, and which levels have published outlines. A customer can search for a place, walk the hierarchy step by step, share a GPS position that is reverse-geocoded to a parish, or pick on the coverage map (Fig.~\ref{fig:map}). Villages have no published boundaries, so a village is never guessed: the customer chooses it from the parish's list.
+
+\begin{table}[!t]
+\centering
+\caption{Uganda's administrative register as shipped. Every stored address is validated against it by \code{place\_id}; a hand-made request cannot put a Kampala village in Northern Region.}
+\label{tab:geo}
+\footnotesize
+\begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}X r c@{}}
+\toprule
+Level (what it includes) & Units & Outlines \\
+\midrule
+Region & 4 & yes \\
+District (incl.\ Kampala capital city) & 136 & yes \\
+County, municipality or city & 332 & yes \\
+Sub-county, town council or division & 2,191 & yes \\
+Parish or ward & 10,717 & yes \\
+Village or cell & 71,230 & --- \\
+\midrule
+Total & 84,610 & \\
+\bottomrule
+\end{tabularx}
+\end{table}
 
 \begin{figure}[!t]
 \centering
-\begin{tikzpicture}[font=\scriptsize]
-\foreach \i/\name/\count/\w in {0/Region/4/1.1,1/District/136/2.0,2/County or city/332/2.9,3/Sub-county/2191/3.8,4/Parish or ward/10717/4.7,5/Village or cell/71230/5.6}{
-  \node[draw, rounded corners=1pt, fill=blue!\the\numexpr5+8*\i\relax, minimum width=\w cm, minimum height=5.2mm, anchor=west] at (0,-\i*6.2mm) {\name};
-  \node[anchor=west, font=\scriptsize\bfseries] at (5.95cm,-\i*6.2mm) {\count};
-}
-\node[anchor=west, font=\tiny, text width=7.4cm] at (0,-42mm) {Widths are schematic, not proportional: the register spans six levels and 84,610 units. The API validates that every chosen level belongs to the one above it.};
-\end{tikzpicture}
-\caption{Uganda's administrative register as shipped. Addresses are validated by \code{place\_id} and by names; a hand-made request cannot put a Kampala village in Northern Region.}
-\label{fig:geo}
-\end{figure}
-
-\begin{figure}[!t]
-\centering
-\includegraphics[width=0.62\columnwidth]{fig-map.jpg}
+\includegraphics[width=0.52\columnwidth]{fig-map.jpg}
 \caption{The coverage map. District outlines come from the register, so the map and the address validation share one source of truth; the buyer can search, descend the hierarchy, or use the device position.}
 \label{fig:map}
 \end{figure}
@@ -379,7 +389,7 @@ Each saved address stores both the displayed names and the authoritative \code{p
 \begin{figure}[!t]
 \centering
 \includegraphics[width=\columnwidth]{fig-location.jpg}
-\caption{The order's delivery location as staff see it: the full administrative chain down to the village, the street line, and the trace that ties it to a register id.}
+\caption{The order's delivery location as staff see it: the administrative chain down to the village, then the street line. ``Traced to the village'' confirms the address resolved to a village in the register.}
 \label{fig:location}
 \end{figure}
 
@@ -387,29 +397,33 @@ Each saved address stores both the displayed names and the authoritative \code{p
 Customer and staff sessions end at the first of four events: the last tab closes, the browser closes, the person is idle for 30 minutes, or 12 hours pass from sign-in. Closing a tab cannot be detected reliably, so it is handled on the next visit: a marker in \code{sessionStorage} dies with its tab, and a \code{BroadcastChannel} asks any sibling tab whether the shop is still open. Idle time is enforced by the server. Background polling does not count as activity; once a person has been idle for a minute, the client sends \code{x-mk-idle: <seconds>} with each call and the server credits activity only up to that point. An abandoned console therefore still times out while it keeps polling.
 
 \subsection{Live operations}
-The staff order desk updates without a manual refresh through a Server-Sent Events feed with a 25-second heartbeat, backed by 30-second polling as a safety net. New orders arrive on the stream within roughly two seconds. The feed is scoped to the reader's market, including its system alerts. Order transitions, cash collection, mobile-money receipt, rejections, refunds, and stock adjustments all write an audit row, so the console's activity view answers who changed what and when. Figs.~\ref{fig:orders} and~\ref{fig:orderdetail} show the live queue and a single order as staff work it.
+The staff order desk updates without a manual refresh through a Server-Sent Events feed with a 25-second heartbeat, backed by 30-second polling as a safety net. New orders arrive on the stream within roughly two seconds. The feed is scoped to the reader's market, including its system alerts. Order transitions, cash collection, mobile-money receipt, rejections, refunds, and stock adjustments all write an audit row, so the console's activity view answers who changed what and when. Fig.~\ref{fig:console} shows the live queue and a single order as staff work it.
 
-\begin{figure}[!t]
+\begin{figure*}[!t]
 \centering
-\includegraphics[width=\columnwidth]{fig-orders.jpg}
-\caption{The order desk, shown with a seeded demonstration queue. The queue states each buyer's village, status, and money state in one line, and the ``Live'' marker shows that the event stream is connected.}
+\begin{subfigure}[t]{0.47\textwidth}
+\centering
+\includegraphics[height=3.05in]{fig-orders.jpg}
+\caption{The order desk, searched for the parish ``Bukesa''. Each line states the buyer's village, the order status and the money state; ``Live'' shows the event stream is connected.}
 \label{fig:orders}
-\end{figure}
-
-\begin{figure}[!t]
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.47\textwidth}
 \centering
-\includegraphics[width=\columnwidth]{fig-order-detail.jpg}
-\caption{One order, shown with demonstration data. The next legal action is separated from the basket, the total, and the timeline; money and fulfilment are shown as different facts.}
+\includegraphics[height=3.05in]{fig-order-detail.jpg}
+\caption{One order. The next legal action sits apart from the basket and the total, and money (``Unpaid'') is shown as a different fact from fulfilment (``Waiting'').}
 \label{fig:orderdetail}
-\end{figure}
+\end{subfigure}
+\caption{The staff console at phone width, with demonstration data: one customer's five orders, all traced to Church Zone village in Bukesa parish, Kampala.}
+\label{fig:console}
+\end{figure*}
 
 \section{Security and Integrity}
 
 \subsection{Threat model}
-The platform handles money, personal contact data, delivery addresses, and staff privileges. The relevant adversaries are unauthenticated internet callers, a signed-in customer attempting to read another customer's order, a market employee attempting to read or change another market's data, a low-privilege employee attempting a privileged write, and replay or forgery of payment and tracking references. The design assumes the browser is hostile and the network is observable.
+The platform handles money, personal contact data, delivery addresses, and staff privileges. The relevant adversaries are unauthenticated internet callers, a signed-in customer attempting to read another customer's order or basket, a market employee attempting to read or change another market's data, a low-privilege employee attempting a privileged write, and replay or forgery of payment and tracking references. The design assumes the browser is hostile and the network is observable.
 
 \subsection{Controls}
-Table~\ref{tab:security} summarises the controls. Two properties deserve emphasis. First, authorisation is enforced by the API on every request, including the event stream, rather than by hiding UI. Second, secrets are stored hashed: session tokens, guest tracking tokens, and payment settlement tokens are opaque, and only their SHA-256 digests are persisted, so a database copy cannot be replayed as a live session or used to settle a payment. Passwords use scrypt with parameters stored inside the hash, and admin login is throttled per address in the database so a restart does not reset an attacker's allowance.
+Table~\ref{tab:security} summarises the controls. Two properties deserve emphasis. First, authorisation is enforced by the API on every request, including the event stream, rather than by hiding UI. Second, secrets are stored hashed: session tokens and payment settlement tokens are opaque, and only their SHA-256 digests are persisted, so a database copy cannot be replayed as a live session or used to settle a payment. Passwords use scrypt with parameters stored inside the hash, and admin login is throttled per address in the database so a restart does not reset an attacker's allowance.
 
 \begin{table}[!t]
 \centering
@@ -450,18 +464,19 @@ The production system is deployed on three free-tier services (Fig.~\ref{fig:dep
   ar/.style={-{Latex[length=1.8mm]}, thick}
 ]
 \node[b, fill=gray!7] (git) at (0,0) {GitHub\\\code{main}};
-\node[b, fill=blue!6] (ci) at (0,-1.25) {Actions CI\\typecheck + tests};
+\node[b, fill=blue!6] (ci) at (3.6,0) {Actions\\typecheck, tests,\\Pages build};
 \node[b, fill=orange!7] (render) at (0,-2.6) {Render\\Next.js API};
 \node[b, fill=gray!4] (user) at (0,-4.0) {Browser};
-\node[b, fill=blue!6] (pages) at (3.6,-1.25) {Pages CDN\\static SPA};
+\node[b, fill=blue!6] (pages) at (3.6,-1.4) {Pages CDN\\static SPA};
 \node[b, fill=green!7] (neon) at (3.6,-2.6) {Neon\\Postgres};
 \draw[ar] (git) -- (ci);
-\draw[ar] (ci) -- node[right,font=\tiny]{deploy} (render);
-\draw[ar] (ci) -- node[above,font=\tiny]{publish} (pages);
+\draw[ar] (git) -- node[left,font=\tiny,align=right]{auto-deploy\\on \code{api/**}} (render);
+\draw[ar] (ci) -- node[right,font=\tiny]{publish} (pages);
+\draw[ar] (user.east) -- (5.35,-4.0) |- node[pos=0.25,right,font=\tiny]{bundle} (pages.east);
 \draw[ar] (render) -- node[above,font=\tiny]{SQL} (neon);
 \draw[ar] (user) -- node[left,font=\tiny]{HTTPS} (render);
 \end{tikzpicture}
-\caption{Deployment topology. GitHub Actions builds the static bundle and publishes it to Pages, and deploys the API to Render, which uses Neon. The browser loads the bundle from Pages and calls only the API. Each tier is independently replaceable: the bundle can move to any CDN, the API to any Node host, and the database to any managed PostgreSQL.}
+\caption{Deployment topology. GitHub Actions checks every change and publishes the static bundle to Pages; Render deploys the API itself from \code{main} when \code{api/**} changes, and the API uses Neon. The browser loads the bundle from Pages and calls only the API. Each tier is independently replaceable: the bundle can move to any CDN, the API to any Node host, and the database to any managed PostgreSQL.}
 \label{fig:deploy}
 \end{figure}
 
@@ -491,14 +506,14 @@ Metric & Value & Note \\
 Commits on \code{main} & 134 & one verified change per commit \\
 Database tables & 31 & eight domains \\
 API route handlers & 78 & public, customer, staff \\
-Backend library modules & 65 & domain logic outside routes \\
+Backend library modules & 46 & domain logic outside routes \\
 Frontend library modules & 22 & API clients, providers, geo \\
 Storefront routes & 13 & buyer-facing screens \\
 Staff console areas & 12 & five rail sections, role-gated \\
 Automated test files & 35 & Vitest, security and money paths \\
 Automated tests & 216 & all passing \\
 Order states & 6 & pending $\to$ delivered, cancelled \\
-Payment channels & 4 & mobile money, wallet, cash, hosted card \\
+Payment channels & 3+1 & mobile money, wallet, cash; card via hosted gateway (planned) \\
 Administrative units & 84,610 & region to village \\
 Admin roles & 4 & super, owner, manager, staff \\
 \bottomrule
@@ -507,7 +522,7 @@ Admin roles & 4 & super, owner, manager, staff \\
 
 \begin{figure*}[!t]
 \centering
-\includegraphics[width=0.92\textwidth]{fig-analytics.jpg}
+\includegraphics[width=0.74\textwidth]{fig-analytics.jpg}
 \caption{The sales book. Money booked, money kept, cash outstanding, and discounts are reported separately; the order pipeline and payment ledger are visible beside the trend. Every figure traces to order and payment rows, and the same data can be exported as CSV.}
 \label{fig:analytics}
 \end{figure*}
@@ -522,6 +537,9 @@ The suite does not prove production-scale concurrency, multi-instance event deli
 
 \subsection{The opportunity}
 Uganda's central markets are high-volume, low-digitisation environments. The buyers are not only households: hotels, schools, restaurants, hospitals, and offices procure fresh produce repeatedly, in bulk, and need documentation that a cash-and-call process cannot provide. The supply side is fragmented across thousands of vendors who individually cannot afford software, logistics technology, or a payment gateway integration. A platform that aggregates supply under a trusted operating layer can capture value on every order without owning inventory or trucks.
+
+\subsection{Who it serves: women traders}
+The people behind the stalls in these markets are largely women working in the informal economy; across sub-Saharan Africa more than 80\% of women's employment is informal~\cite{undp}. Their income is bounded by the customers who can walk to the stall, by the hours they can stand there, and by produce that spoils unsold. The platform addresses each limit directly: a trader's stock is visible and orderable beyond the market, payment arrives by mobile money or is recorded as cash owed, and every sale leaves a digital record---the trading history that lenders and suppliers ask for and that a paper notebook cannot provide. The trader needs no software of her own; the market's staff console does the work. The open question is reach. Many traders and buyers use basic phones and pay for data by the megabyte, so the web storefront alone will not include them. Ordering over USSD and a pilot run with women traders in a central market are therefore the first items on the roadmap.
 
 \subsection{Value proposition}
 \begin{itemize}[leftmargin=1.4em,itemsep=1pt,topsep=2pt]
@@ -551,6 +569,8 @@ Table~\ref{tab:roadmap} lists the next milestones in dependency order.
 \toprule
 Milestone & Commercial or operational effect \\
 \midrule
+Pilot with women traders & Tests the platform against real stalls, phones and cash flow before scaling. \\
+USSD ordering & Reaches traders and buyers on basic phones without data. \\
 Live mobile-money gateway & Real settlement, automatic reconciliation, lower manual load; webhook verification is already in place. \\
 Booking engine & Delivery slots and availability-to-promise; turns orders into scheduled supply commitments. \\
 Recurring orders & Institutional weekly baskets; higher retention and predictable volume. \\
@@ -567,7 +587,7 @@ Supplier portal & Lets farms confirm availability and prices directly, deepening
 \textbf{Supply-side adoption.} Staff may resist a new console. Mitigation: the console is role-scoped to the day's work, stock adjustments require a reason but take seconds, and the system preserves existing market autonomy within a market. \textbf{Payment integration.} A live gateway is the largest external dependency. Mitigation: the payment method is already modelled as a capability, the webhook route and HMAC verification exist, and cash on delivery settles end to end today, so pilots can start before gateway certification. \textbf{Logistics.} The platform does not own riders. Mitigation: delivery is modelled as an assigned worker with a reachable village-level address and an optional GPS pin, and the commercial model can partner with existing rider networks. \textbf{Data quality.} Catalogue accuracy is existential for a food platform. Mitigation: stock is a ledger, low-stock alerts are derived, and staff see the same live figure as buyers. \textbf{Technical concentration.} Free-tier hosting and a single instance are demonstration constraints. Mitigation: each tier is independently replaceable, and the deployment guide documents the move to paid infrastructure without code changes.
 
 \section{Limitations}
-The report states the current limits plainly. There is no live payment gateway: mobile-money intents wait for a provider, and only cash on delivery settles end to end. Deep administrative outlines (sub-county, parish, village) are not published as open geospatial data, so reverse geocoding stops at the parish and the village is always chosen by the customer. The live order feed is process-local. Stock is single-location. Sign-in on Safari and Chrome on iOS fails in the split deployment because the session cookie is third-party; a shared domain fixes it. Automated tests cover the security and money paths but not browser-level end-to-end journeys or load. These are engineering and partnership tasks with known shapes, not unknowns in the architecture.
+The report states the current limits plainly. There is no live payment gateway: mobile-money intents wait for a provider, and only cash on delivery settles end to end. Villages have no published boundaries, so reverse geocoding stops at the parish and the village is always chosen by the customer; the outlines are also simplified for the web, so a pin within metres of a border can land on either side and the customer confirms the result. The live order feed is process-local. Stock is single-location. Sign-in on Safari and Chrome on iOS fails in the split deployment because the session cookie is third-party; a shared domain fixes it. Automated tests cover the security and money paths but not browser-level end-to-end journeys or load. These are engineering and partnership tasks with known shapes, not unknowns in the architecture.
 
 \section{Conclusion}
 \project{Mu Katale} demonstrates that the trust problem in Uganda's fresh-produce markets is solvable with disciplined software rather than a new logistics empire. By centralising booking while isolating markets, by making stock and money reconcilable event streams, by validating delivery to the village, and by enforcing authorisation in the API, the platform delivers the accountability that institutional buyers require and the operational tools that markets lack. It is live, tested, documented, and cheap enough to pilot now. The next phase is commercial validation with real markets and real institutional buyers, followed by payment-gateway integration and the booking engine that turns a working marketplace into a supply-chain platform.
@@ -612,6 +632,9 @@ kakandemanwell, ``uganda-locale: Uganda administrative units compiled from the E
 
 \bibitem{osm}
 OpenStreetMap Foundation, ``Tile usage policy,'' 2026. [Online]. Available: \url{https://operations.osmfoundation.org/policies/tiles/}
+
+\bibitem{undp}
+UNDP South Africa, ``UNDP advances women-led engagement in the informal economy at the 11th Africa Women Innovation \& Entrepreneurship Forum 2025,'' Oct.~2025. [Online]. Available: \url{https://www.undp.org/node/553301}
 
 \bibitem{paystack}
 Paystack, ``Mobile money and payments API documentation,'' 2026. [Online]. Available: \url{https://paystack.com/docs/}
