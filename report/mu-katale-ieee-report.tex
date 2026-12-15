@@ -1,0 +1,623 @@
+\documentclass[conference]{IEEEtran}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,backgrounds,calc,decorations.pathreplacing}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{multirow}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{balance}
+\usepackage{textcomp}
+\usepackage{microtype}
+\usepackage[htt]{hyphenat}
+\usepackage[colorlinks=true,linkcolor=black,citecolor=black,urlcolor=blue!55!black]{hyperref}
+\usepackage{url}
+
+\graphicspath{{figures/}}
+
+\newcommand{\project}[1]{\textsc{#1}}
+\newcommand{\code}[1]{\texttt{\small #1}}
+
+\title{\project{Mu Katale}: A Centrally Administered, Multi-Tenant Digital Marketplace for Uganda's Central Markets}
+
+\author{\IEEEauthorblockN{Mu Katale Engineering}
+\IEEEauthorblockA{Technical Report for Investor Due Diligence\\
+Kampala, Uganda\\
+December 2026}}
+
+\begin{document}
+
+\maketitle
+
+% Clickable live-system banner, top of the first page
+\begin{center}
+\footnotesize
+\textbf{Live system}\\[1pt]
+\href{https://rwangoga.github.io/clone-central-market-repo/}{\textcolor{blue!55!black}{\underline{rwangoga.github.io/clone-central-market-repo}}}\\[3pt]
+\textbf{Source code}\\[1pt]
+\href{https://github.com/RWANGOGA/clone-central-market-repo}{\textcolor{blue!55!black}{\underline{github.com/RWANGOGA/clone-central-market-repo}}}
+\end{center}
+
+\begin{abstract}
+Uganda's fresh-produce economy still runs through a fragmented chain of physical market visits, telephone calls, and informal middlemen. Buyers cannot see availability or unit prices before committing, while markets keep stock, orders, and payments in memory, on paper, or in message threads. This report describes \project{Mu Katale} (Luganda: \emph{``in the market''}), a production-deployed platform that interlinks Uganda's central markets into one network and administers booking centrally instead of leaving each vendor to answer their own orders. The system is a two-tier web platform: a mobile-first React single-page application for buyers and a role-scoped staff console, and an independent Next.js/PostgreSQL data-and-money API. Its distinguishing property is operational integrity: stock is an append-only ledger with a cached total, an order moves through a server-enforced fulfilment state machine, payments sit on a separate money axis, prices carry history, every staff write is audited, and every delivery address is validated from region down to village across 84,610 registered administrative units. Access is a two-axis boundary of role and market, enforced in the API on every request. The platform is live on free-tier infrastructure---GitHub Pages, Render, and Neon---behind continuous integration and a deep security review process. We present the architecture, domain model, core workflows, security model, deployment topology, verification results, and the commercial and operational case for investors, including an explicit account of current limitations and the next engineering milestones.
+\end{abstract}
+
+\begin{IEEEkeywords}
+multi-tenant commerce, marketplaces, supply chain, inventory ledger, order management, payment integrity, geospatial validation, Uganda, mobile money, web architecture
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+\subsection{The problem in Uganda's central markets}
+A hotel procurement officer in Kampala who needs tomatoes, matooke, and beans for the week does not open a catalogue. They call several vendors, compare prices from memory, send a motorcycle rider to physically confirm availability, and settle by mobile money or cash with a handwritten delivery note, if any. A school bursar repeats the exercise for hundreds of kilograms and then reconstructs the month's spending from WhatsApp threads. A household buyer walks to a central market because there is no trustworthy way to know today's price or whether the produce is there.
+
+The same market is equally strained on the supply side. Vendors and market administrators coordinate stock by memory and paper, receive orders through dispersed calls, and reconcile payment and delivery by hand. Prices are negotiated per buyer, stock records are stale the moment goods move, and disputes are settled from recollection rather than records. The absence of a shared digital surface produces four structural failures: \emph{opaque prices}, \emph{unreliable availability}, \emph{untraceable money}, and \emph{unverifiable delivery locations}. These are not interface problems alone. They are record-keeping and accountability problems that any credible platform must solve beneath the interface.
+
+\subsection{Why an ordinary marketplace does not solve it}
+Conventional online marketplaces route traffic to independent sellers. Each seller answers their own orders, sets their own stock, and pockets their own money; the platform is a discovery layer. That model is attractive for long-tail goods, but it reproduces the exact failure the central markets face: no single actor can guarantee that an order will be honoured, that stock was truly reserved, or that a refund was recorded. An institutional buyer cannot audit a platform that merely forwards messages.
+
+\project{Mu Katale} makes a different structural choice. \textbf{Booking is administered centrally, not by individual vendors.} The platform operates the network; each market operates its own shelf, people, orders, and cash under a hard tenancy boundary; and the platform alone can open a new market. Stock is reserved on the platform's ledger at order time, fulfilment moves through a controlled state machine, and refunds are first-class records. The result behaves like a national booking desk for many markets while remaining deployable at startup cost.
+
+\subsection{Contributions}
+This report makes the following contributions:
+\begin{itemize}[leftmargin=1.4em,itemsep=1pt,topsep=2pt]
+  \item a deployed, two-tier architecture that separates a static buyer/staff front end from an independently deployable data-and-money API;
+  \item a multi-tenant operating model in which one platform serves many markets with API-enforced isolation, rather than UI-only filtering;
+  \item an integrity core consisting of an append-only stock ledger, a server-validated fulfilment state machine, a separate payment axis with capability-token settlement, price history, optimistic concurrency, and an append-only activity audit;
+  \item a village-level location model built on Uganda's official administrative register (4 regions, 136 districts, 332 counties/cities, 2,191 sub-counties, 10,717 parishes, and 71,230 villages), with reverse geocoding and hierarchical validation;
+  \item a documented, security-reviewed delivery process that runs on free-tier infrastructure and is verified by an automated test suite and live end-to-end checks.
+\end{itemize}
+
+\section{Requirements and Design Principles}
+
+\subsection{Stakeholders}
+Need-finding interviews and structured market observation produced five personas that drive the feature set: an institutional procurement manager who needs documented bulk orders; a market administrator who needs to publish stock and work a queue; a household buyer who needs a fast, trustworthy path to payment; a delivery rider who needs a destination they can physically reach; and a low-literacy buyer who needs images, large targets, and minimal typing. The platform therefore serves three access classes: buyers (registered customers; browsing remains open), market staff (owner, manager, shop assistant), and the platform operator (super admin).
+
+\subsection{Functional requirements}
+The system must let a buyer browse a live catalogue, search and sort it, keep a persistent basket, apply a promotion, choose a delivery location, place an order that reserves stock atomically, pay through Ugandan channels, and track fulfilment. It must let market staff work a live order queue, confirm goods, take cash, record mobile-money receipts, reject individual lines, issue refunds, edit the catalogue, adjust stock with reasons, receive purchase orders, manage suppliers and promotions, and read sales analytics and an audit trail. It must let the platform operator open markets, name owners, manage staff accounts, and read across the network.
+
+\subsection{Non-functional requirements}
+Five constraints shaped every engineering decision.
+\begin{enumerate}[leftmargin=1.4em,itemsep=1pt,topsep=2pt]
+  \item \textbf{Integrity over convenience.} A committed order must never oversell, a paid amount must never be client-supplied, and a stock figure must always reconcile to an event log.
+  \item \textbf{Security as a boundary, not a screen.} The API must enforce authentication, permission, and market scope on every request; hiding a button is not access control.
+  \item \textbf{Ugandan reality.} Mobile money before card, real administrative geography instead of postcodes, prices in whole Ugandan shillings, and plain, short copy.
+  \item \textbf{Low operating cost.} The entire system must run on free or near-free tiers during pilot and demonstration, without architectural rewrites to scale later.
+  \item \textbf{Accessibility and resilience.} Keyboard and screen-reader support, responsive layouts down to small phones, and graceful behaviour when the API is unreachable or slow.
+\end{enumerate}
+
+\section{System Architecture}
+
+\subsection{Two independent applications}
+\project{Mu Katale} is deliberately split into two applications that meet only at an HTTP boundary (Fig.~\ref{fig:arch}). The front end is a React 19 single-page application built with Vite and TypeScript in strict mode. It contains the buyer storefront and the staff console, is styled with Tailwind v4 and a token layer, and is published as a static bundle. The back end is a Next.js 15 application that exports route handlers only---an API, not a website---using Drizzle ORM over PostgreSQL, Zod validation at every boundary, and Vitest for tests. The two have separate \code{package.json} files, lockfiles, and dependency trees, so neither can break the other's install or build.
+
+This split buys three things. First, the storefront can be hosted on a global static CDN while the API scales independently. Second, the API's trust boundary is explicit: every privileged action is a request that can be authenticated, authorised, rate-limited, and audited in one place. Third, the same API can later serve a native mobile client or an institutional integration without duplicating business rules.
+
+\begin{figure*}[!t]
+\centering
+\begin{tikzpicture}[
+  font=\footnotesize,
+  box/.style={draw, rounded corners=2pt, align=center, inner sep=4pt, minimum height=8mm},
+  tier/.style={draw, dashed, rounded corners=4pt, inner sep=6pt},
+  ar/.style={-{Latex[length=2mm]}, thick},
+  dar/.style={-{Latex[length=2mm]}, thick, dashed}
+]
+% Client tier
+\node[box, fill=blue!6, text width=3.0cm] (shop) at (0,3.1) {\textbf{Buyer storefront}\\React 19 SPA\\catalogue, basket, checkout,\\orders, map, profile};
+\node[box, fill=blue!6, text width=3.0cm] (staff) at (0,0.9) {\textbf{Staff console}\\role-scoped SPA\\orders, stock, catalogue,\\analytics, people, markets};
+\node[tier, fit=(shop)(staff), label={[font=\scriptsize\bfseries]above:Client tier (static, GitHub Pages)}] (client) {};
+
+% API tier
+\node[box, fill=orange!8, text width=3.3cm] (pub) at (5.4,3.3) {\textbf{Public / customer API}\\products, cart, orders,\\payments, geo, customers};
+\node[box, fill=orange!8, text width=3.3cm] (adm) at (5.4,1.1) {\textbf{Staff API} \code{/api/admin/**}\\session + permission +\\market scope on every request};
+\node[box, fill=orange!8, text width=3.3cm] (lib) at (5.4,-0.9) {\textbf{Domain libraries}\\ledger, order flow, pricing,\\sessions, auth, analytics};
+\node[tier, fit=(pub)(adm)(lib), label={[font=\scriptsize\bfseries]above:API tier (Next.js route handlers, Render)}] (api) {};
+
+% Data tier
+\node[box, fill=green!7, text width=3.0cm] (db) at (10.6,2.2) {\textbf{PostgreSQL}\\Neon, pooled TLS\\31 tables};
+\node[box, fill=green!7, text width=3.0cm] (geo) at (10.6,0.3) {\textbf{Location register}\\in-process gazetteer\\84,610 units};
+\node[box, fill=green!7, text width=3.0cm] (assets) at (10.6,-1.3) {\textbf{Assets}\\bundled imagery,\\uploads in \code{UPLOAD\_DIR}};
+\node[tier, fit=(db)(geo)(assets), label={[font=\scriptsize\bfseries]above:Data tier (Neon + process memory)}] (data) {};
+
+% External
+\node[box, fill=gray!8, text width=2.6cm] (ext) at (5.4,-3.1) {\textbf{External services}\\OpenStreetMap / Esri tiles\\payment gateway (planned)};
+
+\draw[ar] (client.east|-shop) -- node[above,font=\scriptsize]{HTTPS/JSON} (api.west|-shop);
+\draw[ar] (client.east|-staff) -- node[below,font=\scriptsize]{SSE + polling} (api.west|-staff);
+\draw[ar] (api.east|-db) -- node[above,font=\scriptsize]{SQL/TLS} (data.west|-db);
+\draw[dar] (api.south) -- node[right,font=\scriptsize]{tiles} (ext.north);
+\draw[dar] (api.east|-assets) -- (data.west|-assets);
+\end{tikzpicture}
+\caption{System architecture. The static front end and the API are independently deployable. Buyers use public routes; staff use a guarded surface where authorisation lives. The API owns all business invariants, and the database is never reachable from the browser.}
+\label{fig:arch}
+\end{figure*}
+
+\subsection{Request path and trust boundary}
+A browser never talks to PostgreSQL. It calls \code{/api/*} with an HttpOnly session cookie or a scoped capability cookie. The API resolves the caller, checks CSRF origins and rate limits, validates the payload with Zod, and then executes the business operation inside a database transaction where needed. The amount of an order, the price of a line, and the applicability of a promotion are always recomputed server-side; the client is never trusted for money. Errors are mapped to explicit status codes and human messages rather than stack traces.
+
+Cross-origin hosting is treated as a contract, not an accident. In production the shop is served from \code{rwangoga.github.io} and the API from \code{onrender.com}, so the API allow-lists the shop origin for CORS with credentials, sets \code{SameSite=None; Secure} cookies, and trusts the proxy header for the real client IP. A stranger origin receives no CORS headers at all. The same-origin container path (nginx in front of both halves) is also supported for self-hosting, which removes the third-party-cookie constraint of the split deployment.
+
+\section{Domain Model and Multi-Tenancy}
+
+\subsection{Data model}
+The schema contains 31 tables grouped into eight domains: catalogue and markets; people and authentication; basket; orders; money; inventory and procurement; geography; and messaging, audit, and abuse control. Fig.~\ref{fig:er} shows the core commerce entities and their relationships.
+
+\begin{figure*}[!t]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize,
+  ent/.style={draw, rounded corners=2pt, fill=blue!4, align=left, inner sep=3pt, text width=2.55cm},
+  rel/.style={-{Latex[length=1.8mm]}, thick, gray!70!black}
+]
+\node[ent] (market) at (0,2.6) {\textbf{markets}\\id, name, region\\district, active};
+\node[ent] (product) at (3.4,2.6) {\textbf{products}\\market\_id, name, price\_value\\unit, stock (cached), threshold};
+\node[ent] (price) at (6.8,2.6) {\textbf{product\_price\_history}\\product\_id, price\_value\\changed\_by, created\_at};
+\node[ent] (customer) at (0,-0.2) {\textbf{customers}\\phone, email, password\_hash\\place\_id, names};
+\node[ent] (cart) at (3.4,-0.2) {\textbf{carts} / \textbf{cart\_items}\\status, product\_id, qty\\active or checkout};
+\node[ent] (order) at (7.2,-0.2) {\textbf{orders}\\reference, market\_id\\status, totals, address};
+\node[ent] (item) at (10.6,-0.2) {\textbf{order\_items}\\name, price snapshot\\line\_status, rejection\_note};
+\node[ent] (event) at (7.2,-2.55) {\textbf{order\_status\_events}\\from, to, note\\changed\_by, created\_at};
+\node[ent] (payment) at (10.6,-2.55) {\textbf{payments}\\channel, amount\\status, token\_hash};
+\node[ent] (refund) at (10.6,-4.55) {\textbf{refunds}\\order\_id, amount\\reason, admin\_id};
+\node[ent] (stock) at (3.4,-2.55) {\textbf{stock\_movements}\\delta, reason, reference\\actor\_admin\_id};
+\node[ent] (admin) at (0,-2.55) {\textbf{admins}\\market\_id, role\\email, password\_hash};
+\node[ent] (supplier) at (3.4,-4.55) {\textbf{suppliers}\\name, district};
+\node[ent] (po) at (7.2,-4.55) {\textbf{purchase\_orders}\\supplier\_id, status\\reference};
+\node[ent] (act) at (0,-4.55) {\textbf{admin\_activity\_log}\\admin, action, entity\\before/after};
+
+\draw[rel] (market) -- node[above,font=\tiny]{1:N} (product);
+\draw[rel] (product) -- node[above,font=\tiny]{1:N} (price);
+\draw[rel] (customer) -- (cart);
+\draw[rel] (cart) -- node[above,font=\tiny]{converts to} (order);
+\draw[rel] (order) -- node[above,font=\tiny]{1:N} (item);
+\draw[rel] (order) -- node[right,font=\tiny]{1:N} (event);
+\draw[rel] (order) -- node[right,font=\tiny]{1:N} (payment);
+\draw[rel] (payment) -- (refund);
+% The two vertical relations are routed around the entities between them.
+\draw[rel] (market.west) -- (-1.55,2.6) -- (-1.55,-2.55) -- (admin.west);
+\draw[rel] (product.west) -- (1.7,2.6) -- (1.7,-2.55) -- (stock.west);
+\node[font=\tiny, rotate=90, anchor=south] at (-1.75,-0.2) {1:N};
+\draw[rel] (supplier) -- (po);
+\draw[rel] (po) -- node[above,font=\tiny]{delivery} (stock);
+\draw[rel] (admin) -- (act);
+\end{tikzpicture}
+\caption{Simplified entity--relationship view of the commerce core. Prices and product names are snapshotted onto order lines, payments and fulfilment are separate axes, and stock is derived from an append-only movement log rather than edited in place.}
+\label{fig:er}
+\end{figure*}
+
+\subsection{One network, many markets}
+Every product, order, worker, promotion, notification, and alert carries a \code{market\_id}. A market account is permanently pinned to its market; the platform super admin has no market and may read all. The check is a dedicated module, \code{marketScope}, applied not only to list and write routes but also to the live order feed and system alerts, where cross-market leakage was found and closed during review. The console states the current market in a permanent footer and remounts the active panel when the context changes, so no stale row survives the switch.
+
+One order belongs to exactly one market by design. If a basket mixes products from two markets, the API refuses it with an explicit \code{MIXED\_MARKETS} error. The alternative---one payment, one stock draw, and one delivery belonging to two tenants---would leave neither market with a complete, accountable picture.
+
+\subsection{Roles and the permission matrix}
+Access is two independent axes: \emph{what a role may do} and \emph{which market it may do it in}. Four roles form a strict hierarchy: super admin (platform), owner (one market), manager (one market, operations), and shop assistant (one market, fulfilment only). Table~\ref{tab:permissions} shows the write matrix. Reads remain open to any signed-in admin because a picker needs the catalogue and a manager needs the books. The API enforces both axes; the console's navigation merely hides screens that would otherwise return 403.
+
+\begin{table}[!t]
+\centering
+\caption{Write permissions by role. Every row is re-checked server-side on the request.}
+\label{tab:permissions}
+\footnotesize
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Permission & super & owner & manager & staff \\
+\midrule
+\code{orders.write}      & \checkmark & \checkmark & \checkmark & \checkmark \\
+\code{catalogue.write}   & \checkmark & \checkmark & \checkmark & --- \\
+\code{inventory.write}   & \checkmark & \checkmark & \checkmark & --- \\
+\code{refunds.write}     & \checkmark & \checkmark & \checkmark & --- \\
+\code{promos.write}      & \checkmark & \checkmark & \checkmark & --- \\
+\code{suppliers.write}   & \checkmark & \checkmark & \checkmark & --- \\
+\code{workers.write}     & \checkmark & \checkmark & \checkmark & --- \\
+\code{customers.write}   & \checkmark & \checkmark & --- & --- \\
+\code{admins.write}      & \checkmark & \checkmark & --- & --- \\
+\code{markets.write}     & \checkmark & --- & --- & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Founding a market belongs to the platform alone. An owner runs a market but cannot create a rival, and the route also checks the account's pinned market so that even a promoted account cannot bypass the rule. This is the constitutional difference between a franchise and a marketplace: the network operator controls admission, while operators control execution.
+
+\section{Core Workflows}
+
+\subsection{The buyer journey}
+Fig.~\ref{fig:journey} traces the buyer's path, and Fig.~\ref{fig:shop} shows the live storefront. Browsing the catalogue, map, and newsstand is public. The basket and checkout require a signed-in customer account, and the API---not only the UI---enforces this: creating or reading a basket and placing an order return 401 without a customer session, and every basket is bound to its owner. Tapping ``add'' while signed out opens sign-in and returns the shopper to the same place with the item already in the basket.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[
+  node distance=3.6mm,
+  journeybox/.style={draw, rounded corners=2pt, fill=blue!5, align=center, font=\scriptsize, text width=6.4cm, inner sep=3pt},
+  ar/.style={-{Latex[length=2mm]}, thick}
+]
+\node[journeybox] (a) {Browse / search / map (public)};
+\node[journeybox, below=of a] (b) {Product detail: price, unit, live stock};
+\node[journeybox, below=of b] (c) {Add to basket (account required)};
+\node[journeybox, below=of c] (d) {Basket: quantities, promo code, totals};
+\node[journeybox, below=of d] (e) {Checkout: village-level address, pin optional};
+\node[journeybox, below=of e] (f) {\code{POST /api/orders}: stock reserved, cart consumed};
+\node[journeybox, below=of f] (g) {Pay: mobile money, wallet, or cash on delivery};
+\node[journeybox, below=of g] (h) {Track timeline; top up an open order if needed};
+\node[journeybox, below=of h] (i) {Profile: history, reorder, addresses, inbox};
+\foreach \x/\y in {a/b,b/c,c/d,d/e,e/f,f/g,g/h,h/i} \draw[ar] (\x) -- (\y);
+\end{tikzpicture}
+\caption{Buyer purchase journey. The order is created in one transaction; the cart is consumed and rotated so a spent basket cannot be reused.}
+\label{fig:journey}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=0.62\columnwidth]{fig-shop.jpg}
+\caption{The storefront running on a phone against the current API. Prices are shown in Ugandan shillings beside each product, and the stock badge is read from the same ledger staff adjust. The catalogue is public; the basket and checkout are not.}
+\label{fig:shop}
+\end{figure}
+
+\subsection{Order creation: one transaction, many invariants}
+Order creation is the most safety-critical operation in the system. It runs inside a single database transaction:
+\begin{enumerate}[leftmargin=1.4em,itemsep=1pt,topsep=2pt]
+  \item the cart is frozen with a compare-and-set from \code{active} to \code{checkout}; a concurrent attempt finds no row to update and receives 409;
+  \item lines are read, inactive products are refused, and the one-order-one-market rule is enforced;
+  \item the subtotal is computed on the server; a promotion is locked \code{FOR UPDATE}, validated against the market, and its redemption is claimed in the same transaction;
+  \item stock is drawn down through the ledger with reason \code{sale}; a shortfall raises a conflict naming the product;
+  \item the order, its line snapshots, and an opening status event are inserted, and the cart is marked converted.
+\end{enumerate}
+After commit, a best-effort inbox notification is sent, but it can never fail the order. Guests receive a hashed tracking capability scoped to \code{/api}; registered customers are identified by their session.
+
+\subsection{Fulfilment state machine}
+Fig.~\ref{fig:states} shows the fulfilment axis. A payment does not advance an order; money and goods are deliberately separate. The addition of \code{confirmed} was driven by user testing: buyers wanted evidence that a person at the market had actually looked at the order before packing. Because there is no edge from \code{pending} to \code{processing}, no order can be prepared without an explicit acceptance, and a rejected line is always caught before goods leave the stall.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize,
+  state/.style={draw, rounded corners=4pt, fill=green!6, minimum width=2.4cm, minimum height=7mm, align=center},
+  bad/.style={draw, rounded corners=4pt, fill=red!7, minimum width=2.2cm, minimum height=7mm},
+  ar/.style={-{Latex[length=1.8mm]}, thick}
+]
+\node[state] (p) at (0,0) {pending};
+\node[state] (c) at (0,-0.95) {confirmed};
+\node[state] (pr) at (0,-1.9) {processing};
+\node[state] (s) at (0,-2.85) {shipped};
+\node[state] (d) at (0,-3.8) {delivered};
+\node[bad] (x) at (0,-5.35) {cancelled};
+\draw[ar] (p) -- (c);
+\draw[ar] (c) -- (pr);
+\draw[ar] (pr) -- (s);
+\draw[ar] (s) -- (d);
+% Cancellation: every state before delivery may move to cancelled.
+\draw[gray] (p.west) -- (-1.55,0);
+\draw[gray] (c.west) -- (-1.55,-0.95);
+\draw[gray] (pr.west) -- (-1.55,-1.9);
+\draw[gray] (s.west) -- (-1.55,-2.85);
+\draw[gray] (-1.55,0) -- (-1.55,-5.35);
+\draw[ar, gray] (-1.55,-5.35) -- (x.west);
+\end{tikzpicture}
+\caption{Fulfilment state machine. Transitions are validated on the server; an illegal move returns 409 and lists the legal next states. Cancellation is available from every state before delivery. Every accepted transition appends an \code{order\_status\_events} row in the same transaction.}
+\label{fig:states}
+\end{figure}
+
+Market staff can reject a whole order or a single line. A rejected line is never deleted: its \code{line\_status} becomes \code{rejected} with a note, preserving the customer's original request, the refund reference, and the evidence a later dispute will need. Unpaid orders release their reserved stock after 15 minutes through a background sweep that runs at most once a minute while the shop or console is in use, so no external cron job is required.
+
+\subsection{Money: a separate axis with capability settlement}
+Payments are modelled independently of fulfilment (Table~\ref{tab:payments}). Mobile money (MTN, Airtel, UTel) and wallet payments are asynchronous, so an intent sits in \code{awaiting\_approval}. Cash on delivery is recorded as owed and settled when staff collect it. Card payments are refused by the API: a hosted gateway page owns the card number, so no PAN ever reaches the server.
+
+\begin{table}[!t]
+\centering
+\caption{Payment channels and settlement behaviour.}
+\label{tab:payments}
+\footnotesize
+\begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}p{1.65cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+Channel & Instrument rule & Settlement \\
+\midrule
+Mobile money & Network from Ugandan prefix: MTN 077/078/079, Airtel 070/075, UTel 071 & Awaiting approval; staff may record receipt \\
+Wallet & Wallet number or bank-style address & Awaiting approval \\
+Cash on delivery & No instrument; recorded as owed & Staff mark cash collected \\
+Card & Refused by this API & Hosted gateway only \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Until a live gateway is connected, the browser that opened an intent reports the outcome using a one-time settlement token. Only the token's SHA-256 is stored; it is compared in constant time and cleared on use, so a reference alone cannot mark a payment paid. Simulated settlement is disabled in production, where only a gateway webhook may settle. Operationally, staff can also record an observed mobile-money payment with an audited \code{mark-paid} action, and can record cash collection separately---each a compare-and-set so two staff tapping at once cannot both settle the same money.
+
+\subsection{Stock as a reconcilable ledger}
+Fig.~\ref{fig:ledger} shows the inventory model. \code{products.stock} is a cached total; the only sanctioned writer is a ledger function that applies a signed delta inside the enclosing transaction and refuses negative drift. Sales, returns, deliveries, waste, adjustments, corrections, and opening balances all become \code{stock\_movements} rows with a reason, an optional reference (order or purchase order), and an actor. A reconciliation query---where cached stock disagrees with the sum of deltas---is expected to return nothing, and does. Low-stock alerts are derived from live stock against each product's own threshold, never stored, because a stored alert goes stale the moment stock moves.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize,
+  b/.style={draw, rounded corners=2pt, fill=orange!7, align=center, inner sep=3pt, minimum height=6mm},
+  ar/.style={-{Latex[length=1.8mm]}, thick}
+]
+\node[b, text width=4.9cm] (mv) {\textbf{stock\_movements} (append-only)\\sale, return, delivery, adjustment,\\waste, correction, opening};
+\node[b, text width=3.7cm, above=5mm of mv] (src) {Orders, purchase orders,\\ staff adjustments};
+\node[b, text width=2.8cm, below=6mm of mv] (cache) {\code{products.stock}\\cached total};
+\node[b, text width=3.7cm, below=6mm of cache] (recon) {reconciliation query\\stock $=\sum$ delta?};
+\draw[ar] (src) -- (mv);
+\draw[ar] (mv) -- node[right,font=\tiny]{same txn} (cache);
+\draw[ar] (cache) -- (recon);
+\end{tikzpicture}
+\caption{Inventory integrity. Every quantity change is an event; the visible stock is a cache derived from events and can always be reconciled.}
+\label{fig:ledger}
+\end{figure}
+
+\subsection{Location: region to village}
+Uganda has no useful postal-code layer for last-mile delivery. The platform instead ships the national administrative register and validates every stored address against it. Fig.~\ref{fig:geo} shows the hierarchy and its scale. A customer can search for a place, walk the hierarchy step by step, share a GPS position that is reverse-geocoded to a parish, or pick on the coverage map (Fig.~\ref{fig:map}). Villages have no published boundaries, so a village is never guessed: the customer chooses it from the parish's list.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[font=\scriptsize]
+\foreach \i/\name/\count/\w in {0/Region/4/1.1,1/District/136/2.0,2/County or city/332/2.9,3/Sub-county/2191/3.8,4/Parish or ward/10717/4.7,5/Village or cell/71230/5.6}{
+  \node[draw, rounded corners=1pt, fill=blue!\the\numexpr5+8*\i\relax, minimum width=\w cm, minimum height=5.2mm, anchor=west] at (0,-\i*6.2mm) {\name};
+  \node[anchor=west, font=\scriptsize\bfseries] at (5.95cm,-\i*6.2mm) {\count};
+}
+\node[anchor=west, font=\tiny, text width=7.4cm] at (0,-42mm) {Widths are schematic, not proportional: the register spans six levels and 84,610 units. The API validates that every chosen level belongs to the one above it.};
+\end{tikzpicture}
+\caption{Uganda's administrative register as shipped. Addresses are validated by \code{place\_id} and by names; a hand-made request cannot put a Kampala village in Northern Region.}
+\label{fig:geo}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=0.62\columnwidth]{fig-map.jpg}
+\caption{The coverage map. District outlines come from the register, so the map and the address validation share one source of truth; the buyer can search, descend the hierarchy, or use the device position.}
+\label{fig:map}
+\end{figure}
+
+Each saved address stores both the displayed names and the authoritative \code{place\_id}. The server reads the chain from the id and refuses names that disagree with it. Orders copy the whole chain into indexed columns, so ``which parishes ordered this week'' needs no JSON parsing, and order search matches village, parish, sub-county, and district names. A saved address therefore carries both the human labels and the machine key, for example {\footnotesize\ttfamily village:kampala-kampala-central-bukesa/\allowbreak church-zone}.
+
+``Use my location'' tests the pin against district outlines, then that district's sub-counties, then that sub-county's parishes, returning the deepest unit that contains it---usually a parish---with the units below it offered as choices. A pin outside every outline returns a manual fallback rather than a guess. The pin itself is stored with the order and shown to staff as a map link; the street address is never sent to a third-party geocoder. Fig.~\ref{fig:location} shows the resulting chain as staff read it when preparing a delivery.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig-location.jpg}
+\caption{The order's delivery location as staff see it: the full administrative chain down to the village, the street line, and the trace that ties it to a register id.}
+\label{fig:location}
+\end{figure}
+
+\subsection{Sessions and presence}
+Customer and staff sessions end at the first of four events: the last tab closes, the browser closes, the person is idle for 30 minutes, or 12 hours pass from sign-in. Closing a tab cannot be detected reliably, so it is handled on the next visit: a marker in \code{sessionStorage} dies with its tab, and a \code{BroadcastChannel} asks any sibling tab whether the shop is still open. Idle time is enforced by the server. Background polling does not count as activity; once a person has been idle for a minute, the client sends \code{x-mk-idle: <seconds>} with each call and the server credits activity only up to that point. An abandoned console therefore still times out while it keeps polling.
+
+\subsection{Live operations}
+The staff order desk updates without a manual refresh through a Server-Sent Events feed with a 25-second heartbeat, backed by 30-second polling as a safety net. New orders arrive on the stream within roughly two seconds. The feed is scoped to the reader's market, including its system alerts. Order transitions, cash collection, mobile-money receipt, rejections, refunds, and stock adjustments all write an audit row, so the console's activity view answers who changed what and when. Figs.~\ref{fig:orders} and~\ref{fig:orderdetail} show the live queue and a single order as staff work it.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig-orders.jpg}
+\caption{The order desk, shown with a seeded demonstration queue. The queue states each buyer's village, status, and money state in one line, and the ``Live'' marker shows that the event stream is connected.}
+\label{fig:orders}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig-order-detail.jpg}
+\caption{One order, shown with demonstration data. The next legal action is separated from the basket, the total, and the timeline; money and fulfilment are shown as different facts.}
+\label{fig:orderdetail}
+\end{figure}
+
+\section{Security and Integrity}
+
+\subsection{Threat model}
+The platform handles money, personal contact data, delivery addresses, and staff privileges. The relevant adversaries are unauthenticated internet callers, a signed-in customer attempting to read another customer's order, a market employee attempting to read or change another market's data, a low-privilege employee attempting a privileged write, and replay or forgery of payment and tracking references. The design assumes the browser is hostile and the network is observable.
+
+\subsection{Controls}
+Table~\ref{tab:security} summarises the controls. Two properties deserve emphasis. First, authorisation is enforced by the API on every request, including the event stream, rather than by hiding UI. Second, secrets are stored hashed: session tokens, guest tracking tokens, and payment settlement tokens are opaque, and only their SHA-256 digests are persisted, so a database copy cannot be replayed as a live session or used to settle a payment. Passwords use scrypt with parameters stored inside the hash, and admin login is throttled per address in the database so a restart does not reset an attacker's allowance.
+
+\begin{table}[!t]
+\centering
+\caption{Principal threats and implemented controls.}
+\label{tab:security}
+\footnotesize
+\begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}p{2.55cm}X@{}}
+\toprule
+Threat & Control \\
+\midrule
+Unauthenticated mutation & All mutating staff routes require a session; the four live holes found in audit were removed or moved under \code{/api/admin}. \\
+Cross-market access & Role $\times$ market scope on every request, including the SSE feed, alerts, analytics, and exports. \\
+Privilege escalation & Explicit permission matrix in one module; market creation restricted to the platform tier and checked against the account's market. \\
+Price or amount tampering & Server recomputes prices, promotions, shipping, and totals; line prices and names are snapshotted. \\
+Payment replay / forgery & Single-use settlement token, SHA-256 at rest, constant-time compare, cleared on use; gateway-only settlement in production. \\
+Stock oversell & Atomic ledger draw-down inside the order transaction; negative drift refused. \\
+CSRF & Origin/Host checked against an allow-listed web-origin set. \\
+Abuse / brute force & IP- and resource-scoped rate limits; database-backed admin login throttling; common-password block. \\
+Session theft & HttpOnly cookies, no token in storage, idle and absolute expiry, server-side revocation on password change. \\
+Disclosure in errors & Database errors mapped to explicit responses; no stack traces or raw SQL to clients. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Auditability}
+Every stock change reconciles to a movement; every price change has a history row with an actor; every order transition has an event with a note and an actor; every staff mutation is recorded in an append-only activity log. The activity log stores the admin's email rather than joining to a mutable account row, so the trail survives an account being removed. This is the property that makes the platform usable for institutional procurement: a dispute is answered from records, not memory.
+
+\section{Deployment and Operations}
+
+\subsection{Split-hosted topology}
+The production system is deployed on three free-tier services (Fig.~\ref{fig:deploy}). The storefront is built by GitHub Actions and published to GitHub Pages from \code{main}. The API is built and run by Render in Ohio from \code{render.yaml}, with a health check at \code{/api/health} and a build filter on \code{api/**}. PostgreSQL is hosted on Neon in \code{aws-us-east-2}, co-located with Render so the request path pays one database hop rather than a cross-continent one. The shop's API origin is compiled into the bundle at build time; the API's allowed web origin is read at request time.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize,
+  b/.style={draw, rounded corners=2pt, align=center, inner sep=3pt, minimum height=6mm, text width=2.5cm},
+  ar/.style={-{Latex[length=1.8mm]}, thick}
+]
+\node[b, fill=gray!7] (git) at (0,0) {GitHub\\\code{main}};
+\node[b, fill=blue!6] (ci) at (0,-1.25) {Actions CI\\typecheck + tests};
+\node[b, fill=orange!7] (render) at (0,-2.6) {Render\\Next.js API};
+\node[b, fill=gray!4] (user) at (0,-4.0) {Browser};
+\node[b, fill=blue!6] (pages) at (3.6,-1.25) {Pages CDN\\static SPA};
+\node[b, fill=green!7] (neon) at (3.6,-2.6) {Neon\\Postgres};
+\draw[ar] (git) -- (ci);
+\draw[ar] (ci) -- node[right,font=\tiny]{deploy} (render);
+\draw[ar] (ci) -- node[above,font=\tiny]{publish} (pages);
+\draw[ar] (render) -- node[above,font=\tiny]{SQL} (neon);
+\draw[ar] (user) -- node[left,font=\tiny]{HTTPS} (render);
+\end{tikzpicture}
+\caption{Deployment topology. GitHub Actions builds the static bundle and publishes it to Pages, and deploys the API to Render, which uses Neon. The browser loads the bundle from Pages and calls only the API. Each tier is independently replaceable: the bundle can move to any CDN, the API to any Node host, and the database to any managed PostgreSQL.}
+\label{fig:deploy}
+\end{figure}
+
+\subsection{Continuous integration and schema safety}
+GitHub Actions typechecks both applications and runs the API test suite on every change. The Pages workflow asserts that the API origin and asset base baked into the bundle are correct before publishing, because a wrong base produces a blank page rather than an error message. Schema changes are applied by Drizzle Kit's \code{push}, which diffs the TypeScript schema against the database and aborts rather than dropping data on a destructive diff. Because Render's free plan does not run pre-deploy commands, manual SQL files are kept for production changes, and the deployment guide states exactly which ones must be applied before a release.
+
+\subsection{Operating cost and limits}
+Running on free tiers is a deliberate pilot choice, not an architectural assumption. The shop is static and effectively free. Render's free API sleeps after 15 idle minutes and takes about a minute to wake; Neon suspends compute after five idle minutes. A cold request therefore pays both wake-ups, which is acceptable for demonstrations and early pilots but not for a production service-level target. The free Neon plan provides 1~GB storage, 100 compute-hours, and 5~GB public transfer per month; exhausting compute or transfer suspends compute without deleting data. The container path (Docker Compose with nginx) is included for self-hosting and removes the split-origin cookie constraint, which currently prevents sign-in on Safari and Chrome on iOS in the GitHub-Pages/Render deployment. A shared registrable domain (\code{shop.example.com} and \code{api.example.com}) is the documented fix.
+
+\section{Evaluation}
+
+\subsection{Verification}
+Quality is enforced at three levels. Both applications compile under TypeScript strict mode with unused locals and parameters treated as errors. The API test suite covers security and money paths: admin login throttling, market scoping, super-role boundaries, withdraw/restore, cart and customer security, guest and registered order access, order top-up, payment access, public-product security, pricing, promotions, order flow, rate limiting, and location validation. The suite contains 35 test files and 216 tests; all pass, with three password-hashing tests requiring a timeout above the 5-second default on a cold machine. Beyond automated tests, each phase of the roadmap was exercised against a running server with assertion counts recorded, and buyer-side fixes were tied to specific findings from a first-time-user study.
+
+\subsection{Codebase metrics}
+Table~\ref{tab:metrics} summarises the shipped system at the time of this report. The figures are counts from the repository, not estimates.
+
+\begin{table}[!t]
+\centering
+\caption{System metrics at the time of writing.}
+\label{tab:metrics}
+\footnotesize
+\begin{tabularx}{\columnwidth}{@{}l r >{\raggedright\arraybackslash}X@{}}
+\toprule
+Metric & Value & Note \\
+\midrule
+Commits on \code{main} & 134 & one verified change per commit \\
+Database tables & 31 & eight domains \\
+API route handlers & 78 & public, customer, staff \\
+Backend library modules & 65 & domain logic outside routes \\
+Frontend library modules & 22 & API clients, providers, geo \\
+Storefront routes & 13 & buyer-facing screens \\
+Staff console areas & 12 & five rail sections, role-gated \\
+Automated test files & 35 & Vitest, security and money paths \\
+Automated tests & 216 & all passing \\
+Order states & 6 & pending $\to$ delivered, cancelled \\
+Payment channels & 4 & mobile money, wallet, cash, hosted card \\
+Administrative units & 84,610 & region to village \\
+Admin roles & 4 & super, owner, manager, staff \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.92\textwidth]{fig-analytics.jpg}
+\caption{The sales book. Money booked, money kept, cash outstanding, and discounts are reported separately; the order pipeline and payment ledger are visible beside the trend. Every figure traces to order and payment rows, and the same data can be exported as CSV.}
+\label{fig:analytics}
+\end{figure*}
+
+\subsection{Observed behaviour}
+The live deployment was exercised end to end during this review: the static shop responded in approximately one second, a cold API wake-up took approximately 41 seconds, and subsequent requests were served normally. Order creation, stock reservation, cart rotation, payment intent creation, staff confirmation, cash collection, mobile-money receipt, rejection with refund, and catalogue changes were exercised against a running API during development. The stock reconciliation query returned an empty set after a scripted sequence of sales, returns, adjustments, waste, and a received purchase order. Fig.~\ref{fig:analytics} shows the console's sales book after that exercise.
+
+\subsection{What the tests do not prove}
+The suite does not prove production-scale concurrency, multi-instance event delivery, or real payment-gateway behaviour, because none of those are present yet. The live feed registry is process-local, so it is correct for a single instance and degraded---not broken---on multiple instances because polling covers the gap. Load testing, penetration testing by an external firm, and gateway sandbox certification remain pre-production work.
+
+\section{Investor Perspective}
+
+\subsection{The opportunity}
+Uganda's central markets are high-volume, low-digitisation environments. The buyers are not only households: hotels, schools, restaurants, hospitals, and offices procure fresh produce repeatedly, in bulk, and need documentation that a cash-and-call process cannot provide. The supply side is fragmented across thousands of vendors who individually cannot afford software, logistics technology, or a payment gateway integration. A platform that aggregates supply under a trusted operating layer can capture value on every order without owning inventory or trucks.
+
+\subsection{Value proposition}
+\begin{itemize}[leftmargin=1.4em,itemsep=1pt,topsep=2pt]
+  \item \textbf{Network reach without vendor tooling.} A market joins one platform and inherits a catalogue editor, ordering pipeline, stock ledger, payments, geography, analytics, and audit that it could not build alone.
+  \item \textbf{Central accountability.} Booking is administered, not merely routed: stock is reserved, orders advance through a controlled machine, and refunds are recorded. This is the trust an institutional buyer needs before moving spend online.
+  \item \textbf{Auditable numbers.} Every stock figure reconciles to a ledger, every price change has history, and every staff action is attributable. Disputes become queries, not arguments.
+  \item \textbf{Genuine multi-tenancy.} Hard API boundaries keep competing markets' data apart on shared infrastructure, so growth does not require a separate deployment per market.
+  \item \textbf{Local fit.} Mobile-money-native, map-driven location, plain copy, and accessibility for shared and low-end phones.
+  \item \textbf{Low cost to prove.} The system runs on free tiers today. Capital is spent on supply, logistics, and payments---not on rebuilding infrastructure.
+\end{itemize}
+
+\subsection{Commercial model options}
+The platform supports several revenue models without architectural change: a commission on fulfilled order value; a fixed fulfilment or booking fee per order; a SaaS subscription per market for the console and analytics; and paid placement or promotion products for suppliers. The delivery fee is already a first-class priced line (flat within the pilot, free above a basket threshold), and promotions are already first-class records with limits and redemption counts. The correct mix is a commercial decision to be tested with pilot markets, not a constraint of the software.
+
+\subsection{Go-to-market sequence}
+The defensible entry is institutional procurement, not consumer impulse. One school or hotel generates recurring, high-value orders, needs documentation, and tolerates a scheduled delivery window---which matches the platform's current strengths. A pilot with a small number of markets and a small number of institutional buyers would validate three things simultaneously: whether stock discipline survives real market operations, whether buyers will commit spend to a centrally administered booking desk, and what delivery economics look like on actual routes. Consumer households follow naturally once catalogue accuracy and delivery reliability are proven.
+
+\subsection{Roadmap}
+Table~\ref{tab:roadmap} lists the next milestones in dependency order.
+
+\begin{table}[!t]
+\centering
+\caption{Engineering roadmap and commercial rationale.}
+\label{tab:roadmap}
+\footnotesize
+\begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}p{2.2cm}X@{}}
+\toprule
+Milestone & Commercial or operational effect \\
+\midrule
+Live mobile-money gateway & Real settlement, automatic reconciliation, lower manual load; webhook verification is already in place. \\
+Booking engine & Delivery slots and availability-to-promise; turns orders into scheduled supply commitments. \\
+Recurring orders & Institutional weekly baskets; higher retention and predictable volume. \\
+Multi-warehouse stock & More than one physical location per market; prerequisite for scale. \\
+Shared domain + PWA & Fixes iOS sign-in and enables installable mobile experience; reduces support friction. \\
+Luganda localisation & Broader household and low-literacy reach. \\
+Redis/DB event stream & Multi-instance live operations; required for horizontal scale. \\
+Supplier portal & Lets farms confirm availability and prices directly, deepening supply integration. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Principal risks and mitigations}
+\textbf{Supply-side adoption.} Staff may resist a new console. Mitigation: the console is role-scoped to the day's work, stock adjustments require a reason but take seconds, and the system preserves existing market autonomy within a market. \textbf{Payment integration.} A live gateway is the largest external dependency. Mitigation: the payment method is already modelled as a capability, the webhook route and HMAC verification exist, and cash on delivery settles end to end today, so pilots can start before gateway certification. \textbf{Logistics.} The platform does not own riders. Mitigation: delivery is modelled as an assigned worker with a reachable village-level address and an optional GPS pin, and the commercial model can partner with existing rider networks. \textbf{Data quality.} Catalogue accuracy is existential for a food platform. Mitigation: stock is a ledger, low-stock alerts are derived, and staff see the same live figure as buyers. \textbf{Technical concentration.} Free-tier hosting and a single instance are demonstration constraints. Mitigation: each tier is independently replaceable, and the deployment guide documents the move to paid infrastructure without code changes.
+
+\section{Limitations}
+The report states the current limits plainly. There is no live payment gateway: mobile-money intents wait for a provider, and only cash on delivery settles end to end. Deep administrative outlines (sub-county, parish, village) are not published as open geospatial data, so reverse geocoding stops at the parish and the village is always chosen by the customer. The live order feed is process-local. Stock is single-location. Sign-in on Safari and Chrome on iOS fails in the split deployment because the session cookie is third-party; a shared domain fixes it. Automated tests cover the security and money paths but not browser-level end-to-end journeys or load. These are engineering and partnership tasks with known shapes, not unknowns in the architecture.
+
+\section{Conclusion}
+\project{Mu Katale} demonstrates that the trust problem in Uganda's fresh-produce markets is solvable with disciplined software rather than a new logistics empire. By centralising booking while isolating markets, by making stock and money reconcilable event streams, by validating delivery to the village, and by enforcing authorisation in the API, the platform delivers the accountability that institutional buyers require and the operational tools that markets lack. It is live, tested, documented, and cheap enough to pilot now. The next phase is commercial validation with real markets and real institutional buyers, followed by payment-gateway integration and the booking engine that turns a working marketplace into a supply-chain platform.
+
+\begin{thebibliography}{99}
+
+\bibitem{repo}
+Mu Katale Engineering, ``Mu Katale source repository,'' GitHub, 2026. [Online]. Available: \url{https://github.com/RWANGOGA/clone-central-market-repo}
+
+\bibitem{shop}
+Mu Katale Engineering, ``Mu Katale live storefront,'' 2026. [Online]. Available: \url{https://rwangoga.github.io/clone-central-market-repo/}
+
+\bibitem{api}
+Mu Katale Engineering, ``Mu Katale API health endpoint,'' 2026. [Online]. Available: \url{https://clone-central-market-repo-1.onrender.com/api/health}
+
+\bibitem{nextjs}
+Vercel, ``Next.js documentation: route handlers,'' 2026. [Online]. Available: \url{https://nextjs.org/docs/app/building-your-application/routing/route-handlers}
+
+\bibitem{drizzle}
+Drizzle Team, ``Drizzle ORM documentation,'' 2026. [Online]. Available: \url{https://orm.drizzle.team/}
+
+\bibitem{neon}
+Neon, ``Neon serverless Postgres documentation,'' 2026. [Online]. Available: \url{https://neon.tech/docs}
+
+\bibitem{owasp}
+OWASP Foundation, ``OWASP Top 10:2021---the ten most critical web application security risks,'' 2021. [Online]. Available: \url{https://owasp.org/Top10/}
+
+\bibitem{nist}
+D. Grassi, M. Garcia, and J. Fenton, ``Digital identity guidelines: authentication and lifecycle management,'' NIST Special Publication 800-63B, 2017.
+
+\bibitem{wcag}
+W3C, ``Web Content Accessibility Guidelines (WCAG) 2.2,'' W3C Recommendation, 2023. [Online]. Available: \url{https://www.w3.org/TR/WCAG22/}
+
+\bibitem{twiga}
+Twiga Foods, ``Technology-enabled food distribution in Africa,'' 2026. [Online]. Available: \url{https://twiga.com/}
+
+\bibitem{ocado}
+Ocado Technology, ``Ocado Smart Platform,'' 2026. [Online]. Available: \url{https://www.ocadogroup.com/technology}
+
+\bibitem{gazetteer}
+kakandemanwell, ``uganda-locale: Uganda administrative units compiled from the Electoral Commission gazetteer and UBOS boundaries,'' GitHub, 2022. [Online]. Available: \url{https://github.com/kakandemanwell/uganda}
+
+\bibitem{osm}
+OpenStreetMap Foundation, ``Tile usage policy,'' 2026. [Online]. Available: \url{https://operations.osmfoundation.org/policies/tiles/}
+
+\bibitem{paystack}
+Paystack, ``Mobile money and payments API documentation,'' 2026. [Online]. Available: \url{https://paystack.com/docs/}
+
+\end{thebibliography}
+
+\balance
+
+\end{document}
